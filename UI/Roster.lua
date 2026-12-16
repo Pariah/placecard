@@ -140,7 +140,7 @@ local function Build(f, ctx)
             local m2 = inRaid and P.Plan.Match(raid, name)
             row.key:SetText(key)
             row.name:SetText(name)
-            row.name:SetTextColor(T.RGBA(m2 and T.Class(m2.class) or C.label))
+            row.name:SetTextColor(T.RGBA(T.Class(m2 and m2.class or P.KnownClass(name))))
             if not inRaid then
                 row.state:SetText("–")
                 row.state:SetTextColor(T.RGBA(C.disabled))

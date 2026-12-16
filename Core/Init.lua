@@ -3,7 +3,8 @@
 --     setups = { { name, groups = { [1..8] = { entry, ... } }, created, used }, ... }
 --     roster = { title, t, order = { KEY, ... }, keys = { [KEY] = "First Surname" } }
 --     sort   = { seats = true, interval = 0.5, chat = true }
---     ui     = { shadow = true, classColors = true }, pool = { offline = false }, invite = { convert = true }
+--     classes = { [name key] = class token }  (learned from raid, party and guild)
+--     ui     = { classColors = true }, pool = { offline = false }, invite = { convert = true }
 local ADDON, P = ...
 P.name = ADDON
 P.version = C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON, "Version") or nil
@@ -53,7 +54,7 @@ end
 --------------------------------------------------------------------------------
 P.defaults = {
     sort = { seats = true, interval = 0.5, chat = true },
-    ui = { shadow = true, classColors = true },
+    ui = { classColors = true },
     pool = { offline = false },
     invite = { convert = true },
 }
@@ -73,7 +74,9 @@ local function prepare(db)
     if type(db) ~= "table" then db = {} end
     if type(db.setups) ~= "table" then db.setups = {} end
     if type(db.roster) ~= "table" then db.roster = {} end
+    if type(db.classes) ~= "table" then db.classes = {} end
     fill(db, P.defaults)
+    if type(db.ui) == "table" then db.ui.shadow = nil end -- retired option: the shadow is always on
     return db
 end
 
