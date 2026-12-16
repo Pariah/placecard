@@ -1,8 +1,9 @@
 -- Builder page: an 8x5 grid of seats and a pool of names (Raid / Roster / Guild sources, class chips).
 -- Drag a name onto a seat; drag a seat onto another to swap them, onto the pool to clear it. Click a pool name to
 -- fill the selected seat (or the first empty one); double-click a seat to type; right-click a seat to clear it.
--- Seats show who is in the raid (a green wash on the left edge) and who is offline (the name's colour faded: raid
--- status in a raid, else the guild roster's). Invite asks everyone in the grid who isn't in the group yet.
+-- Seats keep their class colours and show who isn't in your group yet (a coral wash on the left edge, only while
+-- you're in one), who is offline (the colour faded: group status, else the guild roster's) and a player seated twice
+-- (warn colour on every seat after the first, as the sort keeps the first). Invite asks everyone in the grid who isn't in the group yet.
 -- The draft (P.Draft) is session state: { name, src = saved index or nil, groups[g][s] = entry or "" }.
 local _, P = ...
 local T, W = P.Theme, P.W
@@ -110,7 +111,8 @@ end
 -- Page
 --------------------------------------------------------------------------------
 local SLOT_H, SLOT_GAP, CARD_HEAD, GAP, POOL_W, NAME_H = 30, 3, 34, 10, 240, 22
--- In the raid: a green wash on the seat's left edge, gone by the seat number. Offline: the name's colour faded.
+-- Not in your group: a coral (bad) wash on the seat's left edge, gone by the seat number. Offline: the name's
+-- colour faded.
 local GLOW_W, GLOW_A, OFFLINE_A = 14, 0.55, 0.42
 local page
 
@@ -139,8 +141,30 @@ local function GuildOffline(guild, entry)
     return not on
 end
 
--- How a seat's entry reads: { text, color, tip, here (in the raid), offline (raid status, else the guild's) }.
-local function Describe(entry, raid, guild)
+-- Your group in Plan.Match's shape: the raid, else your party (you included), else nobody. Second return: in a group.
+local function ReadGroup()
+    if IsInRaid() then return P.ReadRaid(), true end
+    local g = { members = {}, byName = {} }
+    if not IsInGroup() then return g, false end
+    for i, unit in ipairs({ "player", "party1", "party2", "party3", "party4" }) do
+        local first, surname = UnitName(unit)
+        if first then
+            local name = surname and surname ~= "" and (first .. " " .. surname) or first
+            local key = P.Key(name)
+            local class = UnitClass and select(2, UnitClass(unit)) or nil
+            local online = true
+            if UnitIsConnected then online = UnitIsConnected(unit) and true or false end
+            local m = { index = i, name = name, key = key, first = P.First(key), class = class, online = online }
+            g.members[i] = m
+            g.byName[name] = m
+        end
+    end
+    return g, true
+end
+
+-- How a seat's entry reads: { text, color, tip, away (you're in a group and they aren't), offline (group status,
+-- else the guild's), id (who it is, for spotting the same player twice) }. Names keep their class colour throughout.
+local function Describe(entry, group, inGroup, guild)
     if entry == "" then return { text = "", color = C.disabled } end
     local class = P.ClassOf(entry)
     if class then
@@ -148,15 +172,17 @@ local function Describe(entry, raid, guild)
             tip = "A seat for any unlisted " .. P.ClassName(class) .. "." }
     end
     local offline = GuildOffline(guild, entry)
-    if not IsInRaid() then
-        return { text = entry, color = T.Class(P.KnownClass(entry)), offline = offline,
+    local color = T.Class(P.KnownClass(entry))
+    if not inGroup then
+        return { text = entry, color = color, offline = offline, id = P.Key(entry),
             tip = entry .. (offline and "\nOffline." or "") }
     end
-    local m, why, hits = P.Plan.Match(raid, entry)
+    local m, why, hits = P.Plan.Match(group, entry)
     if m then
         local off = m.online == false
-        return { text = m.name, color = T.Class(m.class), here = true, offline = off,
-            tip = ("%s\nIn the raid, group %d%s"):format(m.name, m.group, off and ", offline." or ".") }
+        return { text = m.name, color = T.Class(m.class or P.KnownClass(m.name)), offline = off, id = m.key,
+            tip = ("%s\nIn the %s%s"):format(m.name, m.group and ("raid, group " .. m.group) or "group",
+                off and ", offline." or ".") }
     end
     if why == "clash" then
         local names = {}
@@ -164,7 +190,8 @@ local function Describe(entry, raid, guild)
         return { text = entry, color = C.warn,
             tip = "More than one raider is called " .. entry .. ": " .. table.concat(names, ", ") .. ". Use the full name." }
     end
-    return { text = entry, color = C.dim, offline = offline, tip = "Not in the raid." .. (offline and " Offline." or "") }
+    return { text = entry, color = color, away = true, offline = offline, id = P.Key(entry),
+        tip = "Not in the " .. (IsInRaid() and "raid" or "group") .. "." .. (offline and " Offline." or "") }
 end
 
 -- The Invite button's report: what was skipped and why.
@@ -360,7 +387,7 @@ local function Build(f, ctx)
             sl:SetPoint("RIGHT", card, "RIGHT", -6, 0)
             sl.box = T.Box(sl, 5, C.field, C.cardBorder)
             local px = T.Px(sl)
-            sl.glow = T.Glow(sl, math.max(5 - px, 1), px, GLOW_W, C.good, GLOW_A)
+            sl.glow = T.Glow(sl, math.max(5 - px, 1), px, GLOW_W, C.bad, GLOW_A)
             sl.glow:SetShown(false)
             sl.seat = T.Text(sl, "mono", 10, C.disabled)
             sl.seat:SetPoint("LEFT", 8, 0)
@@ -515,16 +542,26 @@ local function Build(f, ctx)
     -- Seats: colour, selection, hover. Cheap; runs on hover too.
     function f:Paint()
         local d = D.Ensure()
-        local raid = self.raid or P.ReadRaid()
+        local group, inGroup = self.group, self.inGroup
+        if not group then group, inGroup = ReadGroup() end
         local guild = self.guild or GuildState()
+        local seen = {} -- id -> the first seat with that player (slots run group by group, seat by seat: setup order)
         for _, sl in ipairs(self.slots) do
             local entry = d.groups[sl.g][sl.k]
-            local s = Describe(entry, raid, guild)
+            local s = Describe(entry, group, inGroup, guild)
+            local first = s.id and seen[s.id]
+            if first then
+                -- the sort keeps the first and flags this one (dupe), so say it here
+                s.color = C.warn
+                s.tip = ("%s\nAlso in group %d, seat %d: the sort keeps that one and skips this seat."):format(s.text, first.g, first.k)
+            elseif s.id then
+                seen[s.id] = sl
+            end
             sl.text:SetText(s.text)
             sl.text:SetTextColor(T.RGBA(s.color, s.offline and OFFLINE_A or nil))
             sl.color, sl.tip = s.color, s.tip
-            sl.here, sl.offline = s.here or false, s.offline or false
-            sl.glow:SetShown(sl.here)
+            sl.away, sl.offline, sl.dupe = s.away or false, s.offline or false, first and true or false
+            sl.glow:SetShown(sl.away)
             if self.selected == sl then
                 -- accent edge only: the fill stays dark so class colours keep their contrast
                 sl.box:SetBorder(C.accent)
@@ -565,7 +602,7 @@ local function Build(f, ctx)
             end
         end
         self.invite:SetActive(named and not P.Invite.Busy())
-        self.raid = P.ReadRaid()
+        self.group, self.inGroup = ReadGroup()
         self.guild = GuildState()
         self:Paint()
         self.sources:Refresh()
