@@ -139,11 +139,11 @@ local function PoolNames(source)
             if n ~= "" and not P.ClassOf(n) then seen[P.Key(n)] = true end
         end
     end
-    local function add(name, class, note)
+    local function add(name, class, note, offline)
         name = P.Bare(name or "")
         if name == "" or seen[P.Key(name)] then return end
         seen[P.Key(name)] = true
-        out[#out + 1] = { name = name, class = class or P.KnownClass(name), note = note }
+        out[#out + 1] = { name = name, class = class or P.KnownClass(name), note = note, offline = offline }
     end
     if source == "raid" then
         if IsInRaid() then
@@ -159,7 +159,7 @@ local function PoolNames(source)
         local offline = P.db.pool.offline
         for i = 1, GetNumGuildMembers() do
             local n, _, _, _, _, _, _, _, online, _, class = GetGuildRosterInfo(i)
-            if n and (online or offline) then add(n, class, not online and "offline" or nil) end
+            if n and (online or offline) then add(n, class, nil, not online) end
         end
     end
     table.sort(out, function(a, b) return a.name < b.name end)
@@ -420,10 +420,12 @@ local function Build(f, ctx)
         r.hover = T.Round(r, 4, C.hover)
         r.hover:SetShown(false)
         r.text = T.Text(r, "semibold", 12, C.label)
-        r.text:SetPoint("LEFT", 8, 0)
         r.note = T.Text(r, "mono", 9.5, C.disabled)
         r.note:SetPoint("RIGHT", -6, 0)
         r.note:SetJustifyH("RIGHT")
+        -- the name ends where the note (a roster key) starts: a long name truncates instead of running under it
+        r.text:SetPoint("LEFT", 8, 0)
+        r.text:SetPoint("RIGHT", r.note, "LEFT", -8, 0)
         r:RegisterForDrag("LeftButton")
         r:SetScript("OnDragStart", function(self) StartDrag({ name = self.name }, self.name, self.color) end)
         r:SetScript("OnDragStop", Finish)
@@ -482,7 +484,9 @@ local function Build(f, ctx)
             r.name = p.name
             r.color = T.Class(p.class)
             r.text:SetText(p.name)
-            r.text:SetTextColor(T.RGBA(p.note == "offline" and C.dim or r.color))
+            -- offline: the class colour, strongly faded (still tells the class apart, clearly not here)
+            r.text:SetTextColor(T.RGBA(r.color, p.offline and 0.42 or 1))
+            r.offline = p.offline
             r.note:SetText(p.note or "")
             r:Show()
         end
