@@ -3,6 +3,7 @@
 --     setups = { { name, groups = { [1..8] = { entry, ... } }, created, used }, ... }
 --     roster = { title, t, order = { KEY, ... }, keys = { [KEY] = "First Surname" } }
 --     sort   = { seats = true, interval = 0.5, chat = true }
+--     ui     = { shadow = true, classColors = true }, pool = { offline = false }, invite = { convert = true }
 local ADDON, P = ...
 P.name = ADDON
 P.version = C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON, "Version") or nil
@@ -42,7 +43,7 @@ function P.Notify(what, ...)
 end
 
 -- Our own chat lines. Only ever in answer to something the player did (no chat spam).
-P.ACCENT = "e8a87c"
+P.ACCENT = "ee8fb3"
 function P.Print(text)
     print("|cff" .. P.ACCENT .. "Placecard|r " .. text)
 end
@@ -52,6 +53,9 @@ end
 --------------------------------------------------------------------------------
 P.defaults = {
     sort = { seats = true, interval = 0.5, chat = true },
+    ui = { shadow = true, classColors = true },
+    pool = { offline = false },
+    invite = { convert = true },
 }
 
 local function fill(dst, src)
