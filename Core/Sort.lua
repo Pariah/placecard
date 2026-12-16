@@ -2,7 +2,9 @@
 --
 -- Model of the server (what the planner predicts, and what every step is checked against):
 --   * a seat is a raid index slot: seat order inside a group = order of its members' raid indices;
---   * SetRaidSubgroup(i, g) changes the member's group, the index stays;
+--   * SetRaidSubgroup(i, g) changes the member's group and renumbers them to the end of the raid (they land at the
+--     bottom of their new group: seats 1-3 taken -> seat 4; David checked in game 2026-12-16); everyone above them
+--     moves down one index, so every other group keeps its seat order;
 --   * SwapRaidSubgroup(i, j) across two groups: the two members trade slots (index and group);
 --     within one group the server ignores it;
 --   * the leader is pinned to their slot (raid index 1): a swap with the leader trades groups only.
@@ -48,6 +50,14 @@ local function apply(model, op)
         model.size[a.group] = model.size[a.group] - 1
         model.size[op.g] = model.size[op.g] + 1
         a.group = op.g
+        if not model.pinned[op.a] then
+            local from, last = a.index, 0
+            for _, slot in pairs(at) do
+                if slot.index > from then slot.index = slot.index - 1 end
+                if slot.index > last then last = slot.index end
+            end
+            a.index = last + 1
+        end
     else
         local a, b = at[op.a], at[op.b]
         if model.pinned[op.a] or model.pinned[op.b] then
@@ -203,9 +213,10 @@ end
 -- Phase 2 (slots): a permutation sort over raid index slots. A swap between two slots of different groups puts one
 -- member into the slot they want (two, when they want each other's). What's left are cycles inside one group, which
 -- the server won't swap directly; those go through a hole: a slot outside the group, held by a bridge member from
--- another group (or, when nobody else is in the raid, by a member parked in a group with room; SetRaidSubgroup
--- keeps their index). Whoever sits in the hole is swapped into the slot they want, sending that slot's member into
--- the hole; when the hole's own member is back, the next misplaced slot is opened. A cycle of L costs L + 1 swaps.
+-- another group. Whoever sits in the hole is swapped into the slot they want, sending that slot's member into the
+-- hole; when the hole's own member is back, the next misplaced slot is opened. A cycle of L costs L + 1 swaps.
+-- With nobody to bridge through (everyone but the leader is in this group), members are sent out to a group with
+-- room and straight back, which puts them at the bottom, in seat order (2 moves each, ends the pass).
 -- The leader's slot never moves.
 local function planSlots(model, target, notes)
     local ops = {}
@@ -235,24 +246,11 @@ local function planSlots(model, target, notes)
                 if not bridge or (placed and not bridge.placed) then bridge = { name = name, placed = placed } end
             end
         end
-        local h, parked, saved, bridgeName
-        if bridge then
-            bridgeName = bridge.name
-            h = at[bridgeName].index
-            saved = tgt[bridgeName]
-            tgt[bridgeName] = h
-        else
-            local room
-            for r = 1, 8 do
-                if r ~= g and model.size[r] < 5 then room = r break end
-            end
-            for _, name in ipairs(inGroup(model, g)) do
-                if not pinned[name] and (not parked or at[name].index == tgt[name]) then parked = name end
-            end
-            if not room or not parked then return false end
-            h = at[parked].index
-            push(ops, model, { kind = "move", a = parked, g = room, phase = 2 })
-        end
+        if not bridge then return false end
+        local bridgeName = bridge.name
+        local h = at[bridgeName].index
+        local saved = tgt[bridgeName]
+        tgt[bridgeName] = h
         for _ = 1, 60 do
             local x = slotOf[h]
             if tgt[x] ~= h then
@@ -266,8 +264,32 @@ local function planSlots(model, target, notes)
                 swap(x, y)
             end
         end
-        if parked then push(ops, model, { kind = "move", a = slotOf[h], g = g, phase = 2 }) end
-        if bridgeName then tgt[bridgeName] = saved end
+        tgt[bridgeName] = saved
+        return true
+    end
+
+    -- Out and back: keeps the longest run of the wanted order that is already in index order, re-seats the rest at
+    -- the bottom one by one. Indices shift with every move, so the pass ends here and the next one re-plans.
+    local function outAndBack(g)
+        local order = {}
+        for _, name in ipairs(inGroup(model, g)) do
+            if not pinned[name] then order[#order + 1] = name end
+        end
+        table.sort(order, function(a, b) return tgt[a] < tgt[b] end)
+        local keep, last = 0, -1
+        for k, name in ipairs(order) do
+            if at[name].index < last then break end
+            last, keep = at[name].index, k
+        end
+        local room
+        for r = 1, 8 do
+            if r ~= g and model.size[r] < 5 then room = r break end
+        end
+        if not room then return false end
+        for k = keep + 1, #order do
+            push(ops, model, { kind = "move", a = order[k], g = room, phase = 2 })
+            push(ops, model, { kind = "move", a = order[k], g = g, phase = 2 })
+        end
         return true
     end
 
@@ -287,6 +309,7 @@ local function planSlots(model, target, notes)
         if pick then
             swap(pick, slotOf[tgt[pick]])
         elseif not hole(at[list[1]].group) then
+            outAndBack(at[list[1]].group)
             break
         end
     end
