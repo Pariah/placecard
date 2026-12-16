@@ -1,0 +1,14 @@
+## Interface: 16001
+## Title: Placecard
+## Notes: Import a raid setup and sort the raid to match it: every player in the right group and the right seat.
+## Author: Xpariah
+## Version: 0.1.0
+## Category: Raid
+## SavedVariables: PlacecardDB
+
+# Core: namespace, settings, events; name matching; setups and roster; resolving a setup; the sort
+Core\Init.lua
+Core\Names.lua
+Core\Setups.lua
+Core\Plan.lua
+Core\Sort.lua
