@@ -162,7 +162,11 @@ local function PoolNames(source)
             if n and (online or offline) then add(n, class, nil, not online) end
         end
     end
-    table.sort(out, function(a, b) return a.name < b.name end)
+    -- online first, then offline (guild); alphabetical within each
+    table.sort(out, function(a, b)
+        if (a.offline or false) ~= (b.offline or false) then return not a.offline end
+        return a.name < b.name
+    end)
     return out
 end
 
