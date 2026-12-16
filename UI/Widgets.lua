@@ -1,6 +1,6 @@
 -- Placecard's widget kit, Ledger style. Rose only marks focus, the current choice and the main action.
 --   W.Button(parent, text, o)              o: width, height, style ("default" | "ghost" | "primary"), onClick, tip;
---                                          :SetText, :SetActive(bool)
+--                                          :SetText, :SetActive(bool); .alt (invisible) widens it
 --   W.Switch(parent)                       bone pill switch; :SetOn(bool)
 --   W.Segmented(parent, options, get, set) pill group; options { {key, text} }; :Refresh()
 --   W.Scroll(parent)                       scroll frame; .content is the child to fill, :SetContentHeight(h)
@@ -39,8 +39,16 @@ function W.Button(parent, text, o)
     b.label = T.Text(b, style == "ghost" and "semibold" or "bold", 12.5, rest)
     b.label:SetText(text or "")
     b.label:SetPoint("CENTER")
+    -- an invisible twin of the label: the button is as wide as the wider of the two (W.Confirm keeps its other text
+    -- there, so arming it moves nothing)
+    b.alt = T.Text(b, style == "ghost" and "semibold" or "bold", 12.5, rest)
+    b.alt:SetAlpha(0)
+    b.alt:SetPoint("CENTER")
+    b.alt:SetText("")
     local function Fit()
-        if not o.width then b:SetWidth(math.ceil(b.label:GetStringWidth() + 26)) end
+        if not o.width then
+            b:SetWidth(math.ceil(math.max(b.label:GetStringWidth(), b.alt:GetStringWidth()) + 26))
+        end
     end
     if o.width then b:SetWidth(o.width) end
     Fit()
@@ -91,21 +99,28 @@ function W.Button(parent, text, o)
     return b
 end
 
--- Swaps a button's click for one that asks twice.
+-- Swaps a button's click for one that asks twice. The button is as wide as the wider of its two texts, so arming it
+-- moves nothing.
 function W.Confirm(button, label, armed, fn)
+    -- the invisible twin always holds the text not showing
+    local function Show(self, on)
+        self.alt:SetText(on and label or armed)
+        self:SetText(on and armed or label)
+    end
+    Show(button, false)
     button:SetScript("OnClick", function(self)
         if not self.active then return end
         if self.armed then
             self.armed = nil
-            self:SetText(label)
+            Show(self, false)
             fn()
         else
             self.armed = true
-            self:SetText(armed)
+            Show(self, true)
             C_Timer.After(4, function()
                 if self.armed then
                     self.armed = nil
-                    self:SetText(label)
+                    Show(self, false)
                 end
             end)
         end
