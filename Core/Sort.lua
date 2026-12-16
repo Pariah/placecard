@@ -417,15 +417,16 @@ local function report(r)
     end
     P.Print(head)
     -- One line per problem; unlisted raiders as one line; "moved" notes only in the window. Names in class colours
-    -- (faded when offline), as everywhere else.
+    -- (faded when offline), as everywhere else; lists of players online first, then A to Z.
     local T = P.Theme
     local raid, guild = P.ReadRaid(), P.GuildState()
     for _, n in ipairs(r.notes) do
-        if n.kind ~= "moved" then P.Print("  " .. T.Names(n.text, n.names, nil, raid, guild)) end
+        if n.kind ~= "moved" then P.Print("  " .. T.NoteText(n, nil, raid, guild)) end
     end
     if #r.misplaced > 0 then
         local parts = {}
-        for i, m in ipairs(r.misplaced) do
+        local function nameOf(m) return m.name end
+        for i, m in ipairs(T.SortPlayers(r.misplaced, nameOf, raid, guild)) do
             if i > 8 then parts[#parts + 1] = "..." break end
             local name = T.Names(m.name, { m.name }, nil, raid, guild)
             parts[i] = m.wantSeat and ("%s (seat %d, wants %d)"):format(name, m.seat, m.wantSeat)

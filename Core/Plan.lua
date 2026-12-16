@@ -28,8 +28,11 @@ function P.ReadRaid()
     return raid
 end
 
--- names: the players the text mentions, as written in it (the report colours them).
-local function note(t, kind, text, names) t.notes[#t.notes + 1] = { kind = kind, text = text, names = names } end
+-- names: the players the text mentions, as written in it (the report colours them). prefix: the note is prefix +
+-- names, a list the report may reorder (online first, A to Z).
+local function note(t, kind, text, names, prefix)
+    t.notes[#t.notes + 1] = { kind = kind, text = text, names = names, prefix = prefix }
+end
 
 -- Who an entry names: member, or nil + why ("missing" / "clash").
 function Plan.Match(raid, entry)
@@ -110,7 +113,7 @@ function Plan.Resolve(setup, raid)
         end
     end
 
-    if #missing > 0 then note(t, "missing", "not in the raid: " .. table.concat(missing, ", "), missing) end
+    if #missing > 0 then note(t, "missing", "not in the raid: " .. table.concat(missing, ", "), missing, "not in the raid: ") end
     for _, c in ipairs(clashes) do note(t, "clash", "first name clash, not placed: " .. c.text, c.names) end
 
     -- Heads: listed members in setup order, gaps closed.
@@ -187,7 +190,7 @@ function Plan.Resolve(setup, raid)
     end
     for _, m in ipairs(overflow) do place(m, spare(false)) end
 
-    if #t.unlisted > 0 then note(t, "unlisted", "not in the setup: " .. table.concat(t.unlisted, ", "), t.unlisted) end
+    if #t.unlisted > 0 then note(t, "unlisted", "not in the setup: " .. table.concat(t.unlisted, ", "), t.unlisted, "not in the setup: ") end
     return t
 end
 

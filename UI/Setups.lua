@@ -227,19 +227,19 @@ local function Build(f, c)
             self.lastMeta:SetText(("%d moves · %.0fs%s"):format(r.calls, r.secs, r.seats and "" or " · groups only"))
             local lines = {}
             if notice then lines[#lines + 1] = T.Code(notice[2]) .. notice[1] .. "|r" end
-            -- names in class colours (faded when offline); the rest of the line keeps its own colour
+            -- names in class colours (faded when offline), the rest of the line in its own colour; players online
+            -- first, then A to Z (not setup order)
             local raid, guild = P.ReadRaid(), P.GuildState()
-            local function line(col, text, names)
-                local code = T.Code(col)
-                lines[#lines + 1] = code .. T.Names(text, names, code, raid, guild) .. "|r"
-            end
-            for _, mp in ipairs(r.misplaced) do
-                line(C.bad, mp.wantSeat
+            local function nameOf(mp) return mp.name end
+            for _, mp in ipairs(T.SortPlayers(r.misplaced, nameOf, raid, guild)) do
+                lines[#lines + 1] = T.Names(mp.wantSeat
                     and ("%s is in seat %d, wants seat %d"):format(mp.name, mp.seat, mp.wantSeat)
-                    or ("%s is in group %d, wants group %d"):format(mp.name, mp.group, mp.want), { mp.name })
+                    or ("%s is in group %d, wants group %d"):format(mp.name, mp.group, mp.want), { mp.name },
+                    T.Code(C.bad), raid, guild)
             end
             for _, n in ipairs(r.notes) do
-                line((n.kind == "unlisted" or n.kind == "moved") and C.quiet or C.warn, n.text, n.names)
+                local col = (n.kind == "unlisted" or n.kind == "moved") and C.quiet or C.warn
+                lines[#lines + 1] = T.NoteText(n, T.Code(col), raid, guild)
             end
             self.lastBody:SetText(#lines > 0 and table.concat(lines, "\n") or "Nothing to report.")
         else
