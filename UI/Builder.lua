@@ -107,7 +107,7 @@ end
 --------------------------------------------------------------------------------
 -- Page
 --------------------------------------------------------------------------------
-local SLOT_H, SLOT_GAP, CARD_HEAD, GAP, POOL_W = 26, 2, 34, 10, 212
+local SLOT_H, SLOT_GAP, CARD_HEAD, GAP, POOL_W, NAME_H = 30, 3, 34, 10, 240, 22
 local page
 
 -- How a seat's entry reads against the raid: text + colour + tooltip.
@@ -116,9 +116,9 @@ local function Describe(entry, raid)
     local class = P.ClassOf(entry)
     if class then
         local col = T.Class(class)
-        return "Any " .. P.ClassName(class), { col[1], col[2], col[3], 0.75 }, "A seat for any unlisted " .. P.ClassName(class) .. "."
+        return "Any " .. P.ClassName(class), col, "A seat for any unlisted " .. P.ClassName(class) .. "."
     end
-    if not IsInRaid() then return entry, C.label end
+    if not IsInRaid() then return entry, T.Class(P.KnownClass(entry)), entry end
     local m, why, hits = P.Plan.Match(raid, entry)
     if m then return m.name, T.Class(m.class) end
     if why == "clash" then
@@ -143,7 +143,7 @@ local function PoolNames(source)
         name = P.Bare(name or "")
         if name == "" or seen[P.Key(name)] then return end
         seen[P.Key(name)] = true
-        out[#out + 1] = { name = name, class = class, note = note }
+        out[#out + 1] = { name = name, class = class or P.KnownClass(name), note = note }
     end
     if source == "raid" then
         if IsInRaid() then
@@ -311,6 +311,9 @@ local function Build(f, ctx)
                 f:Paint()
             end)
             sl:SetScript("OnDoubleClick", function(self)
+                -- the double-click's first click selected the seat: typing is the action, not selecting
+                f.selected = nil
+                f:Paint()
                 editor.slot = self
                 editor:ClearAllPoints()
                 editor:SetAllPoints(self)
@@ -340,7 +343,7 @@ local function Build(f, ctx)
     -- Pool
     local pool = W.Card(f)
     pool:SetPoint("TOPLEFT", f, "TOPLEFT", W.PAD_L + gridW + 16, -84)
-    pool:SetSize(POOL_W, 2 * cardH + GAP)
+    pool:SetSize(POOL_W, ctx.height - 84 - 24)
     f.pool = pool
     pool:EnableMouse(true)
     pool:SetScript("OnReceiveDrag", Finish)
@@ -411,8 +414,8 @@ local function Build(f, ctx)
 
     local function NameRow(i)
         local r = CreateFrame("Button", nil, f.list.content)
-        r:SetHeight(22)
-        r:SetPoint("TOPLEFT", 0, -(i - 1) * 22)
+        r:SetHeight(NAME_H)
+        r:SetPoint("TOPLEFT", 0, -(i - 1) * NAME_H)
         r:SetPoint("RIGHT", f.list.content, "RIGHT", -8, 0)
         r.hover = T.Round(r, 4, C.hover)
         r.hover:SetShown(false)
@@ -441,8 +444,9 @@ local function Build(f, ctx)
             sl.text:SetTextColor(T.RGBA(color))
             sl.color, sl.tip = color, tip or (entry ~= "" and text or nil)
             if self.selected == sl then
+                -- accent edge only: the fill stays dark so class colours keep their contrast
                 sl.box:SetBorder(C.accent)
-                sl.box:SetFill(C.accentSoft)
+                sl.box:SetFill(C.control)
             else
                 sl.box:SetBorder(sl.hover and C.borderHover or C.cardBorder)
                 sl.box:SetFill(sl.hover and C.control or C.field)
@@ -486,7 +490,7 @@ local function Build(f, ctx)
         self.listEmpty:SetShown(#names == 0)
         self.listEmpty:SetText(self.source == "roster" and (#(P.db.roster.order or {}) == 0 and "No roster imported." or "Everyone on the roster is placed.")
             or self.source == "guild" and "Nobody left online." or (inRaid and "Everyone in the raid is placed." or "You're not in a raid."))
-        self.list:SetContentHeight(#names * 22 + 6)
+        self.list:SetContentHeight(#names * NAME_H + 6)
     end
     f:SetScript("OnHide", function(self)
         self.ghost:Hide()

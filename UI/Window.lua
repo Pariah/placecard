@@ -7,7 +7,7 @@ local _, P = ...
 local T, W = P.Theme, P.W
 local C = T.C
 
-local WIN_W, WIN_H, SIDE_W, HEAD_H, FOOT_H = 1200, 680, 210, 96, 52
+local WIN_W, WIN_H, SIDE_W, HEAD_H, FOOT_H = 1440, 860, 210, 96, 52
 P.WIN = { W = WIN_W, H = WIN_H, SIDE = SIDE_W, HEAD = HEAD_H, FOOT = FOOT_H }
 
 P.PAGES = {}
@@ -258,7 +258,6 @@ local function Build(scale)
         self.subtitle:SetText(def.subtitle)
         self.hint:SetText(def.hint or "")
         self.resetPage:SetShown(def.Reset ~= nil)
-        self.shadow:SetShown(P.db.ui.shadow ~= false)
         self:Status()
         def.Refresh(self.pages[key])
     end

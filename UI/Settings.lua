@@ -26,9 +26,6 @@ local SECTIONS = {
         { path = "invite.convert", title = "Convert to raid",
           desc = "Turn your party into a raid as soon as the first invite is accepted, so the whole roster fits." },
     } },
-    { title = "Window", rows = {
-        { path = "ui.shadow", title = "Window shadow", desc = "A soft shadow under this window." },
-    } },
 }
 
 function P.ResetOptions()

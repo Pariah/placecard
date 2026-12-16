@@ -74,3 +74,69 @@ function P.ClassName(token)
     if token == "DEMONHUNTER" then return "Demon Hunter" end
     return token:sub(1, 1) .. token:sub(2):lower()
 end
+
+--------------------------------------------------------------------------------
+-- Class memory: name key -> class token, saved (PlacecardDB.classes), learned from everyone seen in your raid, your
+-- party and your guild roster. Colours names that aren't in the raid right now (Builder seats, pool, roster).
+--------------------------------------------------------------------------------
+local isToken
+function P.Remember(name, class)
+    if not isToken then
+        isToken = {}
+        for _, t in ipairs(P.CLASS_TOKENS) do isToken[t] = true end
+    end
+    if not (name and class and isToken[class]) then return end
+    local key = P.Key(name)
+    if key ~= "" then P.db.classes[key] = class end
+end
+
+-- The class token for a full name (or a first name only one remembered character has), or nil.
+function P.KnownClass(name)
+    if not name or name == "" then return nil end
+    local key = P.Key(name)
+    local class = P.db.classes[key]
+    if class or key:find(" ") then return class end
+    local found
+    for k, c in pairs(P.db.classes) do
+        if P.First(k) == key then
+            if found then return nil end
+            found = c
+        end
+    end
+    return found
+end
+
+local function learnGroup()
+    if IsInRaid() then
+        for i = 1, GetNumGroupMembers() do
+            local n, _, _, _, _, class = GetRaidRosterInfo(i)
+            P.Remember(n, class)
+        end
+    elseif UnitClass then
+        for _, unit in ipairs({ "player", "party1", "party2", "party3", "party4" }) do
+            local first, surname = UnitName(unit)
+            if first then
+                local _, class = UnitClass(unit)
+                P.Remember(surname and surname ~= "" and (first .. " " .. surname) or first, class)
+            end
+        end
+    end
+end
+
+-- The guild roster event comes often while the guild frame is open: one pass every 5 s at most.
+local guildSeen = -10
+local function learnGuild()
+    if not GetNumGuildMembers or GetTime() - guildSeen < 5 then return end
+    guildSeen = GetTime()
+    for i = 1, GetNumGuildMembers() do
+        local n, _, _, _, _, _, _, _, _, _, class = GetGuildRosterInfo(i)
+        P.Remember(P.Bare(n or ""), class)
+    end
+end
+
+P.On("GROUP_ROSTER_UPDATE", learnGroup)
+P.On("GUILD_ROSTER_UPDATE", learnGuild)
+P.On("PLAYER_ENTERING_WORLD", function()
+    learnGroup()
+    if IsInGuild and IsInGuild() and C_GuildInfo and C_GuildInfo.GuildRoster then pcall(C_GuildInfo.GuildRoster) end
+end)
