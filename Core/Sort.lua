@@ -383,6 +383,12 @@ Sort.last = nil -- the last report
 
 function Sort.Busy() return run ~= nil end
 
+-- The sort in progress: { name, calls, passes, secs }, or nil.
+function Sort.Progress()
+    if not run then return nil end
+    return { name = run.name, calls = run.calls, passes = run.passes, secs = GetTime() - run.started }
+end
+
 local function interval()
     local v = tonumber(P.db.sort.interval) or 0.5
     return math.max(Sort.MIN_INTERVAL, v)
@@ -503,6 +509,7 @@ step = function()
         SwapRaidSubgroup(a.index, b.index)
     end
     later(Sort.TIMEOUT, function() Sort.Check(true) end)
+    P.Notify("sort")
 end
 
 -- After GROUP_ROSTER_UPDATE (or the timeout): did the last call land as predicted?

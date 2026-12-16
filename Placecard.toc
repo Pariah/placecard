@@ -4,11 +4,22 @@
 ## Author: Xpariah
 ## Version: 0.1.0
 ## Category: Raid
+## IconTexture: Interface\AddOns\Placecard\Media\Textures\Logo64
 ## SavedVariables: PlacecardDB
 
-# Core: namespace, settings, events; name matching; setups and roster; resolving a setup; the sort
+# Core: namespace, settings, events; name matching; setups and roster; resolving a setup; the sort; invites
 Core\Init.lua
 Core\Names.lua
 Core\Setups.lua
 Core\Plan.lua
 Core\Sort.lua
+Core\Invite.lua
+
+# The window: look, widgets, the frame and its pages (pages register with P.AddPage, in sidebar order)
+UI\Theme.lua
+UI\Widgets.lua
+UI\Window.lua
+UI\Setups.lua
+UI\Builder.lua
+UI\Roster.lua
+UI\Settings.lua
