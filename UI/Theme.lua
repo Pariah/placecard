@@ -302,6 +302,46 @@ function T.Round(parent, radius, color, layer, sub, inset)
     return s
 end
 
+-- A wash of colour along a rounded box's left edge that fades to nothing `width` in: two left corners and a band at
+-- full strength (radius wide), then a horizontal gradient. Give it the box's fill radius and inset so it sits inside
+-- the border. :SetColor(c, alpha), :SetShown(on).
+local Glow = {}
+Glow.__index = Glow
+function Glow:SetColor(c, a)
+    for _, t in ipairs(self.solid) do t:SetVertexColor(c[1], c[2], c[3], a) end
+    self.band:SetColorTexture(c[1], c[2], c[3], a)
+    self.fade:SetGradient("HORIZONTAL", CreateColor(c[1], c[2], c[3], a), CreateColor(c[1], c[2], c[3], 0))
+end
+function Glow:SetShown(on)
+    for _, t in ipairs(self.solid) do t:SetShown(on) end
+    self.band:SetShown(on)
+    self.fade:SetShown(on)
+end
+
+function T.Glow(parent, radius, inset, width, c, a, layer, sub)
+    layer, sub = layer or "BACKGROUND", sub or 2
+    local r = radius
+    local g = setmetatable({ solid = {} }, Glow)
+    for i = 1, 3, 2 do
+        local cn = CORNERS[i]
+        local t = parent:CreateTexture(nil, layer, nil, sub)
+        t:SetSize(r, r)
+        t:SetPoint(cn[1], parent, cn[1], cn[2] * inset, cn[3] * inset)
+        t:SetTexture(T.CIRCLE, nil, nil, "TRILINEAR")
+        t:SetTexCoord(cn[4], cn[5], cn[6], cn[7])
+        g.solid[#g.solid + 1] = t
+    end
+    g.band = parent:CreateTexture(nil, layer, nil, sub)
+    g.band:SetPoint("TOPLEFT", parent, "TOPLEFT", inset, -inset - r)
+    g.band:SetPoint("BOTTOMRIGHT", parent, "BOTTOMLEFT", inset + r, inset + r)
+    g.fade = parent:CreateTexture(nil, layer, nil, sub)
+    g.fade:SetColorTexture(1, 1, 1, 1)
+    g.fade:SetPoint("TOPLEFT", parent, "TOPLEFT", inset + r, -inset)
+    g.fade:SetPoint("BOTTOMRIGHT", parent, "BOTTOMLEFT", inset + math.max(width, r + 1), inset)
+    g:SetColor(c, a)
+    return g
+end
+
 local Box = {}
 Box.__index = Box
 function Box:SetFill(c) self.fill:SetColor(T.RGBA(c)) end

@@ -1,6 +1,8 @@
 -- Builder page: an 8x5 grid of seats and a pool of names (Raid / Roster / Guild sources, class chips).
 -- Drag a name onto a seat; drag a seat onto another to swap them, onto the pool to clear it. Click a pool name to
 -- fill the selected seat (or the first empty one); double-click a seat to type; right-click a seat to clear it.
+-- Seats show who is in the raid (a green wash on the left edge) and who is offline (the name's colour faded: raid
+-- status in a raid, else the guild roster's). Invite asks everyone in the grid who isn't in the group yet.
 -- The draft (P.Draft) is session state: { name, src = saved index or nil, groups[g][s] = entry or "" }.
 local _, P = ...
 local T, W = P.Theme, P.W
@@ -108,25 +110,75 @@ end
 -- Page
 --------------------------------------------------------------------------------
 local SLOT_H, SLOT_GAP, CARD_HEAD, GAP, POOL_W, NAME_H = 30, 3, 34, 10, 240, 22
+-- In the raid: a green wash on the seat's left edge, gone by the seat number. Offline: the name's colour faded.
+local GLOW_W, GLOW_A, OFFLINE_A = 14, 0.55, 0.42
 local page
 
--- How a seat's entry reads against the raid: text + colour + tooltip.
-local function Describe(entry, raid)
-    if entry == "" then return "", C.disabled end
+-- Who in the guild is online: by full-name key, and by first name when only one member has it.
+local function GuildState()
+    local g = { key = {}, first = {} }
+    if not GetNumGuildMembers then return g end
+    for i = 1, GetNumGuildMembers() do
+        local n, _, _, _, _, _, _, _, online = GetGuildRosterInfo(i)
+        if n then
+            local key = P.Key(n)
+            g.key[key] = online and true or false
+            local first = P.First(key)
+            if g.first[first] == nil then g.first[first] = g.key[key] else g.first[first] = "clash" end
+        end
+    end
+    return g
+end
+
+-- true = an offline guild member, false = online, nil = not someone the guild roster settles.
+local function GuildOffline(guild, entry)
+    local key = P.Key(entry)
+    local on
+    if key:find(" ", 1, true) then on = guild.key[key] else on = guild.first[key] end
+    if on == nil or on == "clash" then return nil end
+    return not on
+end
+
+-- How a seat's entry reads: { text, color, tip, here (in the raid), offline (raid status, else the guild's) }.
+local function Describe(entry, raid, guild)
+    if entry == "" then return { text = "", color = C.disabled } end
     local class = P.ClassOf(entry)
     if class then
-        local col = T.Class(class)
-        return "Any " .. P.ClassName(class), col, "A seat for any unlisted " .. P.ClassName(class) .. "."
+        return { text = "Any " .. P.ClassName(class), color = T.Class(class),
+            tip = "A seat for any unlisted " .. P.ClassName(class) .. "." }
     end
-    if not IsInRaid() then return entry, T.Class(P.KnownClass(entry)), entry end
+    local offline = GuildOffline(guild, entry)
+    if not IsInRaid() then
+        return { text = entry, color = T.Class(P.KnownClass(entry)), offline = offline,
+            tip = entry .. (offline and "\nOffline." or "") }
+    end
     local m, why, hits = P.Plan.Match(raid, entry)
-    if m then return m.name, T.Class(m.class) end
+    if m then
+        local off = m.online == false
+        return { text = m.name, color = T.Class(m.class), here = true, offline = off,
+            tip = ("%s\nIn the raid, group %d%s"):format(m.name, m.group, off and ", offline." or ".") }
+    end
     if why == "clash" then
         local names = {}
         for i, h in ipairs(hits) do names[i] = h.name end
-        return entry, C.warn, "More than one raider is called " .. entry .. ": " .. table.concat(names, ", ") .. ". Use the full name."
+        return { text = entry, color = C.warn,
+            tip = "More than one raider is called " .. entry .. ": " .. table.concat(names, ", ") .. ". Use the full name." }
     end
-    return entry, C.dim, "Not in the raid."
+    return { text = entry, color = C.dim, offline = offline, tip = "Not in the raid." .. (offline and " Offline." or "") }
+end
+
+-- The Invite button's report: what was skipped and why.
+local function Skipped(list)
+    if #list == 0 then return nil end
+    local parts = {}
+    for i, s in ipairs(list) do
+        if i > 4 then
+            parts[#parts + 1] = ("%d more"):format(#list - 4)
+            break
+        end
+        parts[#parts + 1] = s.entry .. (s.why == "clash" and (" (%d share it)"):format(s.n) or " (not known)")
+    end
+    return "Skipped " .. table.concat(parts, ", ") .. ": use the full name."
 end
 
 -- Names for the pool, minus those already in the grid.
@@ -208,6 +260,22 @@ local function Build(f, ctx)
         f:Refresh()
     end })
     f.save:SetPoint("RIGHT", f.apply, "LEFT", -8, 0)
+    f.invite = W.Button(f, "Invite", { style = "ghost",
+        tip = "Invite everyone in the grid who isn't in your group yet. A first name alone needs exactly one character "
+            .. "with it in your group, roster, guild or class memory.",
+        onClick = function()
+            local n, skipped = P.Invite.Setup(D.ToSetup())
+            if not n then
+                f.msg = { "Can't invite: " .. skipped .. ".", C.bad }
+            else
+                local skip = Skipped(skipped)
+                local done = n > 0 and "Invites sent." or "Everyone in the grid is already here."
+                local after = { skip and (done .. " " .. skip) or done, skip and C.warn or C.good }
+                f.msg = n > 0 and { ("Inviting %d player%s…"):format(n, n == 1 and "" or "s"), C.accent, after = after } or after
+            end
+            f:Refresh()
+        end })
+    f.invite:SetPoint("RIGHT", f.save, "LEFT", -8, 0)
     f.editing = T.Text(f, "mono", 10.5, C.dim)
     f.editing:SetPoint("TOPLEFT", f.name, "BOTTOMLEFT", 2, -8)
     f.msgText = T.Text(f, "medium", 12, C.quiet)
@@ -291,6 +359,9 @@ local function Build(f, ctx)
             sl:SetPoint("TOPLEFT", 6, -CARD_HEAD - (k - 1) * (SLOT_H + SLOT_GAP))
             sl:SetPoint("RIGHT", card, "RIGHT", -6, 0)
             sl.box = T.Box(sl, 5, C.field, C.cardBorder)
+            local px = T.Px(sl)
+            sl.glow = T.Glow(sl, math.max(5 - px, 1), px, GLOW_W, C.good, GLOW_A)
+            sl.glow:SetShown(false)
             sl.seat = T.Text(sl, "mono", 10, C.disabled)
             sl.seat:SetPoint("LEFT", 8, 0)
             sl.seat:SetText(tostring(k))
@@ -445,12 +516,15 @@ local function Build(f, ctx)
     function f:Paint()
         local d = D.Ensure()
         local raid = self.raid or P.ReadRaid()
+        local guild = self.guild or GuildState()
         for _, sl in ipairs(self.slots) do
             local entry = d.groups[sl.g][sl.k]
-            local text, color, tip = Describe(entry, raid)
-            sl.text:SetText(text)
-            sl.text:SetTextColor(T.RGBA(color))
-            sl.color, sl.tip = color, tip or (entry ~= "" and text or nil)
+            local s = Describe(entry, raid, guild)
+            sl.text:SetText(s.text)
+            sl.text:SetTextColor(T.RGBA(s.color, s.offline and OFFLINE_A or nil))
+            sl.color, sl.tip = s.color, s.tip
+            sl.here, sl.offline = s.here or false, s.offline or false
+            sl.glow:SetShown(sl.here)
             if self.selected == sl then
                 -- accent edge only: the fill stays dark so class colours keep their contrast
                 sl.box:SetBorder(C.accent)
@@ -474,12 +548,25 @@ local function Build(f, ctx)
         if not src then d.src = nil end
         self.editing:SetText(src and ("editing saved setup · " .. src.name) or "new setup, not saved yet")
         local m = self.msg
+        if m and m.after and not P.Invite.Busy() then
+            m = m.after
+            self.msg = m
+        end
         self.msgText:SetText(m and m[1] or "")
         self.msgText:SetTextColor(T.RGBA(m and m[2] or C.quiet))
         local inRaid = IsInRaid()
         self.fromRaid:SetActive(inRaid)
         self.apply:SetActive(inRaid and not P.Sort.Busy())
+        local named = false
+        for g = 1, 8 do
+            for k = 1, 5 do
+                local n = d.groups[g][k]
+                if n ~= "" and not P.ClassOf(n) then named = true end
+            end
+        end
+        self.invite:SetActive(named and not P.Invite.Busy())
         self.raid = P.ReadRaid()
+        self.guild = GuildState()
         self:Paint()
         self.sources:Refresh()
         for _, ch in ipairs(self.chips) do ch.text:SetTextColor(T.RGBA(T.Class(ch.class))) end
@@ -508,6 +595,17 @@ local function Build(f, ctx)
         self.editor:Hide()
     end)
 end
+
+-- Guild members log in and out: seats and the guild pool follow, at most once a second.
+local guildQueued
+P.On("GUILD_ROSTER_UPDATE", function()
+    if guildQueued or not (page and page:IsVisible()) then return end
+    guildQueued = true
+    C_Timer.After(1, function()
+        guildQueued = false
+        if page and page:IsVisible() then page:Refresh() end
+    end)
+end)
 
 P.AddPage({
     key = "builder", name = "Builder", icon = "Builder",
