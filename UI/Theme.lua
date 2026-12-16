@@ -44,6 +44,46 @@ function T.Class(class)
     return C.label
 end
 
+-- Offline names: the class colour at this strength. Font strings take it as alpha; inline |c codes ignore alpha, so
+-- text with codes (report lines, chat) gets T.Fade's blend toward the card instead, which reads the same.
+T.OFFLINE = 0.42
+function T.Fade(c, a)
+    local bg = C.card
+    return { c[1] * a + bg[1] * (1 - a), c[2] * a + bg[2] * (1 - a), c[3] * a + bg[3] * (1 - a), 1 }
+end
+
+-- The colour a player's name shows in: their class colour (from the raid, else class memory), faded when offline
+-- (raid status, else the guild roster's). raid and guild are optional (P.ReadRaid / P.GuildState, read once per
+-- redraw when passed).
+function T.NameColor(name, raid, guild)
+    raid = raid or P.ReadRaid()
+    local m = IsInRaid() and (raid.byName[P.Bare(name)] or P.Plan.Match(raid, name))
+    local class, offline
+    if m then
+        class, offline = m.class, m.online == false
+    else
+        class, offline = P.KnownClass(name), P.GuildOffline(guild or P.GuildState(), name)
+    end
+    local c = T.Class(class)
+    return offline and T.Fade(c, T.OFFLINE) or c
+end
+
+-- text with each of names coloured by T.NameColor. base is the code to resume after a name (the line's own colour;
+-- nil = the default). Longest names first, so "Ben Forcer" is never half-coloured as "Ben".
+function T.Names(text, names, base, raid, guild)
+    if not names or #names == 0 then return text end
+    raid, guild = raid or P.ReadRaid(), guild or P.GuildState()
+    local list = {}
+    for _, n in ipairs(names) do if n ~= "" then list[#list + 1] = n end end
+    table.sort(list, function(a, b) return #a > #b end)
+    local codes = {}
+    for i, n in ipairs(list) do
+        codes[i] = T.Code(T.NameColor(n, raid, guild)) .. n .. "|r" .. (base or "")
+        text = text:gsub(n:gsub("%p", "%%%0"), "\001" .. i .. "\002")
+    end
+    return (text:gsub("\001(%d+)\002", function(i) return codes[tonumber(i)] end))
+end
+
 T.UI = {
     medium = MEDIA .. "Fonts\\Manrope-Medium.ttf",
     semibold = MEDIA .. "Fonts\\Manrope-SemiBold.ttf",

@@ -199,7 +199,7 @@ local function slotTargets(model, target, notes)
                     if at[other].index <= at[name].index then rank = rank + 1 end
                 end
                 if rank ~= seat and notes then
-                    notes[#notes + 1] = { kind = "leader", text = ("%s can't leave raid index %d, so sits at seat %d of group %d, not %d"):format(name, at[name].index, rank, g, seat) }
+                    notes[#notes + 1] = { kind = "leader", text = ("%s can't leave raid index %d, so sits at seat %d of group %d, not %d"):format(name, at[name].index, rank, g, seat), names = { name } }
                 end
             else
                 k = k + 1
@@ -416,16 +416,20 @@ local function report(r)
         head = ("|cffff6b6b%s: %s|r (%d moves)"):format(r.setup, r.reason, r.calls)
     end
     P.Print(head)
-    -- One line per problem; unlisted raiders as one line; "moved" notes only in the window.
+    -- One line per problem; unlisted raiders as one line; "moved" notes only in the window. Names in class colours
+    -- (faded when offline), as everywhere else.
+    local T = P.Theme
+    local raid, guild = P.ReadRaid(), P.GuildState()
     for _, n in ipairs(r.notes) do
-        if n.kind ~= "moved" then P.Print("  " .. n.text) end
+        if n.kind ~= "moved" then P.Print("  " .. T.Names(n.text, n.names, nil, raid, guild)) end
     end
     if #r.misplaced > 0 then
         local parts = {}
         for i, m in ipairs(r.misplaced) do
             if i > 8 then parts[#parts + 1] = "..." break end
-            parts[i] = m.wantSeat and ("%s (seat %d, wants %d)"):format(m.name, m.seat, m.wantSeat)
-                or ("%s (group %d, wants %d)"):format(m.name, m.group, m.want)
+            local name = T.Names(m.name, { m.name }, nil, raid, guild)
+            parts[i] = m.wantSeat and ("%s (seat %d, wants %d)"):format(name, m.seat, m.wantSeat)
+                or ("%s (group %d, wants %d)"):format(name, m.group, m.want)
         end
         P.Print("  still out of place: " .. table.concat(parts, ", "))
     end

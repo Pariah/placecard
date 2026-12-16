@@ -134,6 +134,32 @@ local function learnGuild()
     end
 end
 
+-- Online state from the guild roster (P.GuildState() is one pass over it; read it once per redraw).
+-- Who in the guild is online: by full-name key, and by first name when only one member has it.
+function P.GuildState()
+    local g = { key = {}, first = {} }
+    if not GetNumGuildMembers then return g end
+    for i = 1, GetNumGuildMembers() do
+        local n, _, _, _, _, _, _, _, online = GetGuildRosterInfo(i)
+        if n then
+            local key = P.Key(n)
+            g.key[key] = online and true or false
+            local first = P.First(key)
+            if g.first[first] == nil then g.first[first] = g.key[key] else g.first[first] = "clash" end
+        end
+    end
+    return g
+end
+
+-- true = an offline guild member, false = online, nil = not someone the guild roster settles.
+function P.GuildOffline(guild, entry)
+    local key = P.Key(entry)
+    local on
+    if key:find(" ", 1, true) then on = guild.key[key] else on = guild.first[key] end
+    if on == nil or on == "clash" then return nil end
+    return not on
+end
+
 P.On("GROUP_ROSTER_UPDATE", learnGroup)
 P.On("GUILD_ROSTER_UPDATE", learnGuild)
 P.On("PLAYER_ENTERING_WORLD", function()

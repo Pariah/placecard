@@ -2,7 +2,7 @@
 --   raid   = { members = { [index] = member }, byName = { [name] = member }, leader = name }
 --   member = { index, name ("First Surname", realm stripped), key, first, rank, group, class, online, leader }
 --   target = { want = { [name] = group }, head = { [g] = { name, ... } }, listed = { [name] = { g, seat } },
---              leader = name, unlisted = { name, ... }, notes = { { kind, text }, ... } }
+--              leader = name, unlisted = { name, ... }, notes = { { kind, text, names }, ... } }
 -- head[g] is the seat order the setup asks for (leader first when the leader is placed in g). Unlisted raiders
 -- kept in a group sit after head[g], in the order they already have.
 local _, P = ...
@@ -28,7 +28,8 @@ function P.ReadRaid()
     return raid
 end
 
-local function note(t, kind, text) t.notes[#t.notes + 1] = { kind = kind, text = text } end
+-- names: the players the text mentions, as written in it (the report colours them).
+local function note(t, kind, text, names) t.notes[#t.notes + 1] = { kind = kind, text = text, names = names } end
 
 -- Who an entry names: member, or nil + why ("missing" / "clash").
 function Plan.Match(raid, entry)
@@ -68,7 +69,7 @@ function Plan.Resolve(setup, raid)
                 local m, why, hits = Plan.Match(raid, entry)
                 if m and claimed[m.name] then
                     local was = t.listed[m.name]
-                    note(t, "dupe", ("%s is listed twice (group %d and group %d): kept the first"):format(m.name, was.g, g))
+                    note(t, "dupe", ("%s is listed twice (group %d and group %d): kept the first"):format(m.name, was.g, g), { m.name })
                 elseif m then
                     claimed[m.name] = true
                     t.listed[m.name] = { g = g, seat = seat }
@@ -76,7 +77,7 @@ function Plan.Resolve(setup, raid)
                 elseif why == "clash" then
                     local names = {}
                     for i, h in ipairs(hits) do names[i] = h.name end
-                    clashes[#clashes + 1] = ("%s (%s)"):format(entry, table.concat(names, ", "))
+                    clashes[#clashes + 1] = { text = ("%s (%s)"):format(entry, table.concat(names, ", ")), names = names }
                 else
                     missing[#missing + 1] = entry
                 end
@@ -109,8 +110,8 @@ function Plan.Resolve(setup, raid)
         end
     end
 
-    if #missing > 0 then note(t, "missing", "not in the raid: " .. table.concat(missing, ", ")) end
-    for _, c in ipairs(clashes) do note(t, "clash", "first name clash, not placed: " .. c) end
+    if #missing > 0 then note(t, "missing", "not in the raid: " .. table.concat(missing, ", "), missing) end
+    for _, c in ipairs(clashes) do note(t, "clash", "first name clash, not placed: " .. c.text, c.names) end
 
     -- Heads: listed members in setup order, gaps closed.
     local count = {}
@@ -135,7 +136,7 @@ function Plan.Resolve(setup, raid)
                 if head[i] == leader.name then table.remove(head, i) end
             end
             table.insert(head, 1, leader.name)
-            note(t, "leader", ("%s leads the raid, so takes seat 1 of group %d (setup says seat %d); the rest of group %d shift down"):format(leader.name, g, was, g))
+            note(t, "leader", ("%s leads the raid, so takes seat 1 of group %d (setup says seat %d); the rest of group %d shift down"):format(leader.name, g, was, g), { leader.name })
         end
     end
 
@@ -147,7 +148,7 @@ function Plan.Resolve(setup, raid)
         t.want[m.name] = g
         count[g] = count[g] + 1
         if g ~= m.group then
-            note(t, "moved", ("%s (unlisted) moved from group %d to group %d: no room"):format(m.name, m.group, g))
+            note(t, "moved", ("%s (unlisted) moved from group %d to group %d: no room"):format(m.name, m.group, g), { m.name })
         end
     end
     local function spare(avoidListed)
@@ -173,7 +174,7 @@ function Plan.Resolve(setup, raid)
             or (roomy(leader.group) and leader.group) or spare(false)
         place(leader, g)
         if #t.head[g] > 0 then
-            note(t, "leader", ("%s (unlisted) leads the raid and sits in group %d, so takes its seat 1; listed players there shift down"):format(leader.name, g))
+            note(t, "leader", ("%s (unlisted) leads the raid and sits in group %d, so takes its seat 1; listed players there shift down"):format(leader.name, g), { leader.name })
         end
     end
     local overflow = {}
@@ -186,7 +187,7 @@ function Plan.Resolve(setup, raid)
     end
     for _, m in ipairs(overflow) do place(m, spare(false)) end
 
-    if #t.unlisted > 0 then note(t, "unlisted", "not in the setup: " .. table.concat(t.unlisted, ", ")) end
+    if #t.unlisted > 0 then note(t, "unlisted", "not in the setup: " .. table.concat(t.unlisted, ", "), t.unlisted) end
     return t
 end
 

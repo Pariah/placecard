@@ -116,31 +116,6 @@ local SLOT_H, SLOT_GAP, CARD_HEAD, GAP, POOL_W, NAME_H = 30, 3, 34, 10, 240, 22
 local GLOW_W, GLOW_A, OFFLINE_A = 14, 0.55, 0.42
 local page
 
--- Who in the guild is online: by full-name key, and by first name when only one member has it.
-local function GuildState()
-    local g = { key = {}, first = {} }
-    if not GetNumGuildMembers then return g end
-    for i = 1, GetNumGuildMembers() do
-        local n, _, _, _, _, _, _, _, online = GetGuildRosterInfo(i)
-        if n then
-            local key = P.Key(n)
-            g.key[key] = online and true or false
-            local first = P.First(key)
-            if g.first[first] == nil then g.first[first] = g.key[key] else g.first[first] = "clash" end
-        end
-    end
-    return g
-end
-
--- true = an offline guild member, false = online, nil = not someone the guild roster settles.
-local function GuildOffline(guild, entry)
-    local key = P.Key(entry)
-    local on
-    if key:find(" ", 1, true) then on = guild.key[key] else on = guild.first[key] end
-    if on == nil or on == "clash" then return nil end
-    return not on
-end
-
 -- Your group in Plan.Match's shape: the raid, else your party (you included), else nobody. Second return: in a group.
 local function ReadGroup()
     if IsInRaid() then return P.ReadRaid(), true end
@@ -171,7 +146,7 @@ local function Describe(entry, group, inGroup, guild)
         return { text = "Any " .. P.ClassName(class), color = T.Class(class),
             tip = "A seat for any unlisted " .. P.ClassName(class) .. "." }
     end
-    local offline = GuildOffline(guild, entry)
+    local offline = P.GuildOffline(guild, entry)
     local color = T.Class(P.KnownClass(entry))
     if not inGroup then
         return { text = entry, color = color, offline = offline, id = P.Key(entry),
@@ -277,7 +252,7 @@ local function Build(f, ctx)
             local s = D.ToSetup()
             s.name = s.name or "Builder"
             local ok, why = P.Sort.Start(s)
-            f.msg = ok and { "Sorting… the Setups page has the report.", C.accent } or { "Can't sort: " .. why .. ".", C.bad }
+            f.msg = not ok and { "Can't sort: " .. why .. ".", C.bad } or nil
             f:Refresh()
         end })
     f.apply:SetPoint("TOPRIGHT", f, "TOPRIGHT", -W.PAD_R, -20)
@@ -544,7 +519,7 @@ local function Build(f, ctx)
         local d = D.Ensure()
         local group, inGroup = self.group, self.inGroup
         if not group then group, inGroup = ReadGroup() end
-        local guild = self.guild or GuildState()
+        local guild = self.guild or P.GuildState()
         local seen = {} -- id -> the first seat with that player (slots run group by group, seat by seat: setup order)
         for _, sl in ipairs(self.slots) do
             local entry = d.groups[sl.g][sl.k]
@@ -603,7 +578,7 @@ local function Build(f, ctx)
         end
         self.invite:SetActive(named and not P.Invite.Busy())
         self.group, self.inGroup = ReadGroup()
-        self.guild = GuildState()
+        self.guild = P.GuildState()
         self:Paint()
         self.sources:Refresh()
         for _, ch in ipairs(self.chips) do ch.text:SetTextColor(T.RGBA(T.Class(ch.class))) end

@@ -227,14 +227,19 @@ local function Build(f, c)
             self.lastMeta:SetText(("%d moves · %.0fs%s"):format(r.calls, r.secs, r.seats and "" or " · groups only"))
             local lines = {}
             if notice then lines[#lines + 1] = T.Code(notice[2]) .. notice[1] .. "|r" end
+            -- names in class colours (faded when offline); the rest of the line keeps its own colour
+            local raid, guild = P.ReadRaid(), P.GuildState()
+            local function line(col, text, names)
+                local code = T.Code(col)
+                lines[#lines + 1] = code .. T.Names(text, names, code, raid, guild) .. "|r"
+            end
             for _, mp in ipairs(r.misplaced) do
-                lines[#lines + 1] = T.Code(C.bad) .. (mp.wantSeat
+                line(C.bad, mp.wantSeat
                     and ("%s is in seat %d, wants seat %d"):format(mp.name, mp.seat, mp.wantSeat)
-                    or ("%s is in group %d, wants group %d"):format(mp.name, mp.group, mp.want)) .. "|r"
+                    or ("%s is in group %d, wants group %d"):format(mp.name, mp.group, mp.want), { mp.name })
             end
             for _, n in ipairs(r.notes) do
-                local col = (n.kind == "unlisted" or n.kind == "moved") and C.quiet or C.warn
-                lines[#lines + 1] = T.Code(col) .. n.text .. "|r"
+                line((n.kind == "unlisted" or n.kind == "moved") and C.quiet or C.warn, n.text, n.names)
             end
             self.lastBody:SetText(#lines > 0 and table.concat(lines, "\n") or "Nothing to report.")
         else
