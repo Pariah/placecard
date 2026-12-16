@@ -359,6 +359,8 @@ local function Build(f, ctx)
     local chipW = math.floor((POOL_W - 16 - 4) / 3)
     f.chips = {}
     local classes = { "WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "SHAMAN", "MAGE", "WARLOCK", "DRUID" }
+    -- alphabetical by the name shown (so also in other languages), reading left to right, row by row
+    table.sort(classes, function(a, b) return P.ClassName(a) < P.ClassName(b) end)
     for i, class in ipairs(classes) do
         local ch = CreateFrame("Button", nil, pool)
         ch:SetSize(chipW, 22)
