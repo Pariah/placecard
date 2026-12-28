@@ -15,6 +15,8 @@ local SECTIONS = {
           desc = "How long Placecard waits between moves. Slower is gentler on the server; a 40-man takes about 40 moves." },
         { path = "sort.chat", title = "Chat report",
           desc = "One line in chat when a sort ends, plus a line per problem. The Setups page always has the full report." },
+        { path = "sort.resume", title = "Finish after combat",
+          desc = "Combat pauses a sort, and it goes on once everyone is out (it gives up after 5 minutes of fighting). Off: combat ends it." },
     } },
     { title = "Builder", rows = {
         { path = "ui.classColors", title = "Class colours",
@@ -25,6 +27,8 @@ local SECTIONS = {
     { title = "Invites", rows = {
         { path = "invite.convert", title = "Convert to raid",
           desc = "Turn your party into a raid as soon as the first invite is accepted, so the whole roster fits." },
+        { path = "invite.skipOffline", title = "Skip offline guild members",
+          desc = "Don't invite guild members who are offline. The page says who was skipped." },
     } },
 }
 
@@ -136,14 +140,14 @@ local function BuildAbout(f, ctx)
     end
     W.Heading(body, 2, "Commands"):Place(y)
     y = y - 26
-    Table({ { "/placecard", "Opens this window." }, { "/pc", "Same thing." }, { "/pc stop", "Stops a sort in progress." } }, true)
+    Table({ { "/placecard", "Opens this window." }, { "/pc", "Same thing." }, { "/pc stop", "Stops a sort or invites in progress." } }, true)
     W.Heading(body, 3, "Good to know"):Place(y)
     y = y - 26
     Table({
         { "Raid leader", "Always sits first in their group: the server keeps them at the top." },
         { "Names", "Full \"First Surname\". A first name alone works when only one raider has it." },
         { "Not in the setup", "Raiders the setup doesn't name stay where they are when there's room." },
-        { "Combat", "No sorting while anyone is in combat; a sort stops the moment combat starts." },
+        { "Combat", "Nobody is moved while anyone is in combat. A sort waits it out, or ends there (Options)." },
     })
     scroll:SetContentHeight(-y)
     function f:Refresh() end

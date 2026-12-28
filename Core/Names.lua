@@ -8,9 +8,18 @@ local _, P = ...
 local function trim(s) return ((s or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
 P.Trim = trim
 
+-- Pasted text (web pages, spreadsheets): odd spaces become plain ones, invisible characters go, every dash is "-".
+-- Unlike lookalikes on screen, these would make a right name match nobody.
+function P.Clean(s)
+    s = s or ""
+    if not s:find("[\194\226\239]") then return s end
+    return (s:gsub("\194\160", " "):gsub("\226\128[\128-\138\175]", " "):gsub("\226\128[\139-\143]", "")
+        :gsub("\239\187\191", ""):gsub("\226\128[\144-\149]", "-"):gsub("\226\136\146", "-"))
+end
+
 -- Realm: everything from the first "-". Names on Forever can't contain one.
 function P.Bare(name)
-    name = trim(name)
+    name = trim(P.Clean(name))
     local cut = name:find("-", 1, true)
     if cut then name = trim(name:sub(1, cut - 1)) end
     return (name:gsub("%s+", " "))

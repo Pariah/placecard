@@ -1,6 +1,6 @@
 -- Setups: the text format, the saved list, the KEY-Name roster, saving the current raid.
---   Setup text: "1-Ben Forcer,Pariah Xlsx,...,2-Blayne Ashbringer,..." ; "N-" (also "N.", "N:", "N)", "GN-")
---   starts group N, entries split on commas, semicolons, "|" or new lines, order inside a group = seat order,
+--   Setup text: "1-Ben Forcer,Pariah Xlsx,...,2-Blayne Ashbringer,..." ; "N-" (also "N.", "N:", "N)", "GN-",
+--   "Group N:", or any of them alone on a line) starts group N, entries split on commas, semicolons, "|" or new lines, order inside a group = seat order,
 --   at most 5 per group. "#Title" starts a new setup (several setups in one paste). Entries before any group
 --   marker go to group 1.
 --   Roster text: "PROTWARR1-Midori One,HPALA1-Happyjoe" (or one per line, or KEY<tab>Name).
@@ -22,9 +22,34 @@ function S.Count(setup)
     return n
 end
 
+-- An entry as typed or pasted: odd spaces and dashes made plain, wrapping quotes gone, spaces collapsed.
+local function clean(entry)
+    entry = trim(P.Clean(entry)):gsub('^"(.*)"$', "%1")
+    return (trim(entry):gsub("%s+", " "))
+end
+
+-- A seat typed by hand holds one name: a separator inside it would split it on export.
+function S.Entry(text)
+    return clean((text or ""):gsub("[,;|\r\n]", " "))
+end
+
+-- Names here are "First Surname" (or a first name, or a class): digits, symbols or a third word are worth a warning.
+local function looksOdd(entry)
+    if P.ClassOf(entry) then return false end
+    local _, spaces = P.Bare(entry):gsub(" ", "")
+    return spaces > 1 or entry:find("[%d:=#\"/\\()<>%[%]*_]") ~= nil
+end
+
+-- "1-Ben" / "G1: Ben" / "Group 1 - Ben" / "Group 1" alone -> group number, the rest.
+local function marker(t)
+    local bare = t:gsub("^[Gg][Rr][Oo][Uu][Pp]%s*(%d)", "%1"):gsub("^[Gg]%s*(%d)", "%1")
+    local num, rest = bare:match("^(%d+)%s*[%-%.:%)]%s*(.*)$")
+    return tonumber(num or bare:match("^(%d+)$")), rest or ""
+end
+
 -- S.Parse(text) -> setups, warnings. Pure: does not touch the saved list.
 function S.Parse(text)
-    text = (text or ""):gsub("\r", ""):gsub("[\n;|]", ",")
+    text = P.Clean(text):gsub("\r", ""):gsub("[\n;|]", ",")
     local out, warn = {}, {}
     local cur, g
     local function start(title)
@@ -33,27 +58,27 @@ function S.Parse(text)
         g = 1
     end
     for token in (text .. ","):gmatch("([^,]*),") do
-        local t = trim(token)
+        local t = clean(token)
         if t:sub(1, 1) == "#" then
             local title = trim(t:sub(2))
             start(title ~= "" and title or nil)
         elseif t ~= "" then
             if not cur then start(nil) end
-            local num, rest = t:match("^[Gg]?(%d+)%s*[%-%.:%)]%s*(.*)$")
+            local num, rest = marker(t)
             if num then
-                num = tonumber(num)
                 if num >= 1 and num <= 8 then
                     g = num
                 else
                     g = nil
                     warn[#warn + 1] = ("group %d isn't 1-8: its names were skipped"):format(num)
                 end
-                t = trim(rest)
+                t = clean(rest)
             end
             if t ~= "" and g then
                 local grp = cur.groups[g]
                 if #grp < 5 then
-                    grp[#grp + 1] = t:gsub("%s+", " ")
+                    grp[#grp + 1] = t
+                    if looksOdd(t) then warn[#warn + 1] = ("\"%s\" doesn't look like a name"):format(t) end
                 else
                     warn[#warn + 1] = ("%s skipped: group %d already has 5"):format(t, g)
                 end
@@ -67,10 +92,11 @@ function S.Parse(text)
     return kept, warn
 end
 
--- "1-A,B,C,2-D,..." (with "#Title," first when withTitle).
+-- "1-A,B,C,2-D,..." (with "#Title," first when withTitle; separators in the title become spaces, or its end would
+-- come back as a player).
 function S.Export(setup, withTitle)
     local parts = {}
-    if withTitle and setup.name then parts[1] = "#" .. setup.name end
+    if withTitle and setup.name then parts[1] = "#" .. S.Entry(setup.name) end
     for g = 1, 8 do
         for i, entry in ipairs(setup.groups[g] or {}) do
             parts[#parts + 1] = (i == 1 and (g .. "-") or "") .. entry
@@ -85,9 +111,15 @@ end
 function S.List() return P.db.setups end
 function S.Get(i) return P.db.setups[i] end
 
-local function uniqueName(base)
+-- Where a setup is in the list now (nil once deleted or replaced). Hold on to the setup, never to its index: rows move.
+function S.Index(setup)
+    for i, s in ipairs(P.db.setups) do if s == setup then return i end end
+end
+
+local function uniqueName(base, also)
     local taken = {}
     for _, s in ipairs(P.db.setups) do taken[s.name] = true end
+    for name in pairs(also or {}) do taken[name] = true end
     if not taken[base] then return base end
     local n = 2
     while taken[base .. " " .. n] do n = n + 1 end
@@ -98,16 +130,23 @@ local function untitled()
     return uniqueName("Setup " .. (#P.db.setups + 1))
 end
 
--- Import: a setup whose title matches a saved one replaces it; untitled ones get "Setup N".
+-- Import: a setup whose title matches a saved one replaces it; untitled ones get "Setup N"; a title used twice in the
+-- same paste gets a number, so neither is lost.
 -- Returns added, replaced, warnings.
 function S.Import(text, name)
     local setups, warn = S.Parse(text)
-    local added, replaced = 0, 0
+    local added, replaced, used = 0, 0, {}
     name = trim(name)
     for i, s in ipairs(setups) do
         if not s.name then
             s.name = name ~= "" and (i == 1 and name or (name .. " " .. i)) or untitled()
         end
+        if used[s.name] then
+            local new = uniqueName(s.name, used)
+            warn[#warn + 1] = ("two setups are called \"%s\": the second is saved as \"%s\""):format(s.name, new)
+            s.name = new
+        end
+        used[s.name] = true
         s.created = time()
         local list, done = P.db.setups, false
         for j, old in ipairs(list) do
@@ -130,6 +169,20 @@ function S.Add(setup)
     list[#list + 1] = setup
     P.Notify("setups")
     return #list
+end
+
+-- A copy right below the original, named "<name> copy". Returns the copy.
+function S.Duplicate(i)
+    local from = P.db.setups[i]
+    if not from then return nil end
+    local s = S.New(uniqueName(from.name .. " copy"))
+    for g = 1, 8 do
+        for k, entry in ipairs(from.groups[g] or {}) do s.groups[g][k] = entry end
+    end
+    s.created = time()
+    table.insert(P.db.setups, i + 1, s)
+    P.Notify("setups")
+    return s
 end
 
 function S.Replace(i, setup)
@@ -187,7 +240,7 @@ end
 -- Roster: KEY-Name pairs (PROTWARR1-Midori One). Keys are upper-cased; the last name given for a key wins.
 --------------------------------------------------------------------------------
 function S.ParseRoster(text)
-    text = (text or ""):gsub("\r", "")
+    text = P.Clean(text):gsub("\r", "")
     local found, skipped = {}, {}
     for line in (text .. "\n"):gmatch("([^\n]*)\n") do
         local tokens = {}
@@ -197,7 +250,7 @@ function S.ParseRoster(text)
             for token in (line .. ","):gmatch("([^,;|]*)[,;|]") do tokens[#tokens + 1] = token end
         end
         for _, token in ipairs(tokens) do
-            local t = trim(token)
+            local t = trim(token):gsub('^"(.*)"$', "%1")
             if t ~= "" then
                 local key, name = t:match("^([%w_]+)%s*[%-:=\t]%s*(.-)%s*$")
                 if key and name ~= "" then

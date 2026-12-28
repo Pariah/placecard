@@ -4,7 +4,8 @@
 -- Seats keep their class colours and show who isn't in your group yet (a coral wash on the left edge, only while
 -- you're in one), who is offline (the colour faded: group status, else the guild roster's) and a player seated twice
 -- (warn colour on every seat after the first, as the sort keeps the first). Invite asks everyone in the grid who isn't in the group yet.
--- The draft (P.Draft) is session state: { name, src = saved index or nil, groups[g][s] = entry or "" }.
+-- The draft (P.Draft) is session state: { name, src = the saved setup it edits or nil, groups[g][s] = entry or "" }.
+-- src is the setup itself, never its row: rows move when others are deleted.
 local _, P = ...
 local T, W = P.Theme, P.W
 local C = T.C
@@ -27,8 +28,24 @@ function D.Ensure()
     return D.cur
 end
 
+-- What the draft holds, as text; D.Dirty compares it with what was loaded or saved last.
+local function fingerprint(d)
+    local parts = { P.Trim(d.name) }
+    for g = 1, 8 do
+        for k = 1, 5 do parts[#parts + 1] = P.Trim(d.groups[g][k]) end
+    end
+    return table.concat(parts, "\n")
+end
+local clean = fingerprint(empty())
+
+-- Unsaved work: something would be lost if the draft were replaced now.
+function D.Dirty()
+    return D.cur ~= nil and fingerprint(D.cur) ~= clean
+end
+
 function D.New()
     D.cur = empty()
+    clean = fingerprint(D.cur)
     P.Notify("draft")
 end
 
@@ -36,12 +53,13 @@ function D.Load(i)
     local s = S.Get(i)
     local d = empty()
     if s then
-        d.name, d.src = s.name, i
+        d.name, d.src = s.name, s
         for g = 1, 8 do
             for k, n in ipairs(s.groups[g] or {}) do if k <= 5 then d.groups[g][k] = n end end
         end
     end
     D.cur = d
+    clean = fingerprint(d)
     P.Notify("draft")
 end
 
@@ -63,7 +81,7 @@ function D.Clear()
 end
 
 function D.Set(g, k, entry)
-    D.Ensure().groups[g][k] = P.Trim(entry or "")
+    D.Ensure().groups[g][k] = S.Entry(entry)
     P.Notify("draft")
 end
 
@@ -92,19 +110,93 @@ function D.Save()
     local d = D.Ensure()
     local s = D.ToSetup()
     if S.Count(s) == 0 then return false, "the grid is empty" end
-    local src = d.src and S.Get(d.src) and d.src
-    if src then
-        S.Replace(src, s)
-        if s.name and s.name ~= S.Get(src).name and not S.Rename(src, s.name) then
-            return false, "another setup is called \"" .. s.name .. "\" (saved under its old name)"
+    local i = d.src and S.Index(d.src)
+    if i then
+        local title = s.name
+        d.src = s -- before Replace: it redraws the page, which drops a src that's no longer saved
+        S.Replace(i, s) -- keeps the old name
+        if title and title ~= s.name and not S.Rename(i, title) then
+            return false, "another setup is called \"" .. title .. "\" (the players were saved under \"" .. s.name .. "\")"
         end
+        d.name = s.name
     else
-        s.name = s.name or "Setup"
-        d.src = S.Add(s)
+        return D.SaveAs()
     end
-    d.name = S.Get(d.src).name
+    clean = fingerprint(d)
     P.Notify("draft")
     return true
+end
+
+-- Save as new: the setup it was loaded from stays as it was. A taken title gets a number.
+function D.SaveAs()
+    local d = D.Ensure()
+    local s = D.ToSetup()
+    if S.Count(s) == 0 then return false, "the grid is empty" end
+    s.name = s.name or "Setup"
+    d.src = s
+    S.Add(s)
+    d.name = s.name
+    clean = fingerprint(d)
+    P.Notify("draft")
+    return true
+end
+
+-- The raid leader's seat in the grid when it isn't the first filled one of its group (the server seats the leader
+-- first): g, k, name. nil when it is, or when the leader isn't in the grid or isn't known (you're not in a group).
+function D.LeaderSeat(group)
+    if not group.leader then return nil end
+    local gs = D.Ensure().groups
+    for g = 1, 8 do
+        local before = 0
+        for k = 1, 5 do
+            local entry = gs[g][k]
+            if entry ~= "" then
+                local m = not P.ClassOf(entry) and P.Plan.Match(group, entry)
+                if m and m.name == group.leader then
+                    if before == 0 then return nil end
+                    return g, k, m.name
+                end
+                before = before + 1
+            end
+        end
+    end
+end
+
+-- Invite buttons (Builder, Roster). A click starts the queue, or stops the one running. The message is worked out
+-- when it's shown (P.InviteMsg), so it always says how the queue really ended.
+local function Skipped(list)
+    if #list == 0 then return nil end
+    local parts, full = {}, false
+    for i, s in ipairs(list) do
+        full = full or s.why ~= "offline"
+        if i <= 4 then
+            parts[#parts + 1] = s.entry .. (s.why == "clash" and (" (%d share it)"):format(s.n)
+                or s.why == "offline" and " (offline)" or " (not known)")
+        end
+    end
+    if #list > 4 then parts[#parts + 1] = ("%d more"):format(#list - 4) end
+    return "Skipped " .. table.concat(parts, ", ") .. (full and ": use the full name." or ".")
+end
+
+function P.InviteClick(ask, allHere)
+    if P.Invite.Busy() then
+        P.Invite.Stop("you cancelled")
+        return { queue = true, n = 0 }
+    end
+    local n, skipped = ask()
+    if not n then return { "Can't invite: " .. skipped .. ".", C.bad } end
+    local skip = Skipped(skipped)
+    if n == 0 then return { skip and ("Nobody invited. " .. skip) or allHere, skip and C.warn or C.good } end
+    return { queue = true, n = n, skip = skip }
+end
+
+-- A message from P.InviteClick -> { text, colour }, or nil.
+function P.InviteMsg(m)
+    if not (m and m.queue) then return m end
+    if P.Invite.Busy() then return { ("Inviting %d player%s…"):format(m.n, m.n == 1 and "" or "s"), C.accent } end
+    local last = P.Invite.last
+    if not last then return nil end
+    return { m.skip and (last.text .. " " .. m.skip) or last.text, (last.ok and not m.skip) and C.good or C.warn }
 end
 
 --------------------------------------------------------------------------------
@@ -115,27 +207,6 @@ local SLOT_H, SLOT_GAP, CARD_HEAD, GAP, POOL_W, NAME_H = 30, 3, 34, 10, 240, 22
 -- colour faded.
 local GLOW_W, GLOW_A, OFFLINE_A = 14, 0.55, 0.42
 local page
-
--- Your group in Plan.Match's shape: the raid, else your party (you included), else nobody. Second return: in a group.
-local function ReadGroup()
-    if IsInRaid() then return P.ReadRaid(), true end
-    local g = { members = {}, byName = {} }
-    if not IsInGroup() then return g, false end
-    for i, unit in ipairs({ "player", "party1", "party2", "party3", "party4" }) do
-        local first, surname = UnitName(unit)
-        if first then
-            local name = surname and surname ~= "" and (first .. " " .. surname) or first
-            local key = P.Key(name)
-            local class = UnitClass and select(2, UnitClass(unit)) or nil
-            local online = true
-            if UnitIsConnected then online = UnitIsConnected(unit) and true or false end
-            local m = { index = i, name = name, key = key, first = P.First(key), class = class, online = online }
-            g.members[i] = m
-            g.byName[name] = m
-        end
-    end
-    return g, true
-end
 
 -- How a seat's entry reads: { text, color, tip, away (you're in a group and they aren't), offline (group status,
 -- else the guild's), id (who it is, for spotting the same player twice) }. Names keep their class colour throughout.
@@ -167,20 +238,6 @@ local function Describe(entry, group, inGroup, guild)
     end
     return { text = entry, color = color, away = true, offline = offline, id = P.Key(entry),
         tip = "Not in the " .. (IsInRaid() and "raid" or "group") .. "." .. (offline and " Offline." or "") }
-end
-
--- The Invite button's report: what was skipped and why.
-local function Skipped(list)
-    if #list == 0 then return nil end
-    local parts = {}
-    for i, s in ipairs(list) do
-        if i > 4 then
-            parts[#parts + 1] = ("%d more"):format(#list - 4)
-            break
-        end
-        parts[#parts + 1] = s.entry .. (s.why == "clash" and (" (%d share it)"):format(s.n) or " (not known)")
-    end
-    return "Skipped " .. table.concat(parts, ", ") .. ": use the full name."
 end
 
 -- Names for the pool, minus those already in the grid.
@@ -236,13 +293,13 @@ local function Build(f, ctx)
     -- Top bar: title, From raid, New, Clear | Save, Apply
     f.name = W.Input(f, 230, "Setup title")
     f.name:SetPoint("TOPLEFT", W.PAD_L, -20)
-    f.name.box:SetMaxLetters(60)
     f.name.box:HookScript("OnTextChanged", function(self) D.Ensure().name = self:GetText() end)
     f.name.box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
-    f.fromRaid = W.Button(f, "From raid", { tip = "Fill the grid with the raid's groups and seats as they are now.",
-        onClick = function() D.FromRaid() end })
+    f.fromRaid = W.Button(f, "From raid", { tip = "Fill the grid with the raid's groups and seats as they are now. Asks first when there are unsaved changes." })
+    W.Confirm(f.fromRaid, "From raid", "Discard?", D.FromRaid, D.Dirty)
     f.fromRaid:SetPoint("LEFT", f.name, "RIGHT", 8, 0)
-    f.new = W.Button(f, "New", { style = "ghost", tip = "Start a new, empty setup.", onClick = function() D.New() end })
+    f.new = W.Button(f, "New", { style = "ghost", tip = "Start a new, empty setup. Asks first when there are unsaved changes." })
+    W.Confirm(f.new, "New", "Discard?", D.New, D.Dirty)
     f.new:SetPoint("LEFT", f.fromRaid, "RIGHT", 6, 0)
     f.clear = W.Button(f, "Clear", { style = "ghost", tip = "Empty the grid (keeps the title)." })
     W.Confirm(f.clear, "Clear", "Sure?", D.Clear)
@@ -256,28 +313,25 @@ local function Build(f, ctx)
             f:Refresh()
         end })
     f.apply:SetPoint("TOPRIGHT", f, "TOPRIGHT", -W.PAD_R, -20)
-    f.save = W.Button(f, "Save", { width = 72, onClick = function()
-        local ok, why = D.Save()
+    local function Saved(ok, why)
         f.msg = ok and { "Saved \"" .. D.cur.name .. "\".", C.good } or { "Not saved: " .. why .. ".", C.bad }
         f:Refresh()
-    end })
+    end
+    f.save = W.Button(f, "Save", { width = 72, tip = "Saves over the setup you're editing, title included.",
+        onClick = function() Saved(D.Save()) end })
     f.save:SetPoint("RIGHT", f.apply, "LEFT", -8, 0)
+    f.saveAs = W.Button(f, "Save as new", { tip = "Saves the grid as another setup. The one you opened stays as it was.",
+        onClick = function() Saved(D.SaveAs()) end })
+    f.saveAs:SetPoint("RIGHT", f.save, "LEFT", -8, 0)
     f.invite = W.Button(f, "Invite", { style = "ghost",
         tip = "Invite everyone in the grid who isn't in your group yet. A first name alone needs exactly one character "
-            .. "with it in your group, roster, guild or class memory.",
+            .. "with it in your group, roster or guild. Click again to stop.",
         onClick = function()
-            local n, skipped = P.Invite.Setup(D.ToSetup())
-            if not n then
-                f.msg = { "Can't invite: " .. skipped .. ".", C.bad }
-            else
-                local skip = Skipped(skipped)
-                local done = n > 0 and "Invites sent." or "Everyone in the grid is already here."
-                local after = { skip and (done .. " " .. skip) or done, skip and C.warn or C.good }
-                f.msg = n > 0 and { ("Inviting %d player%s…"):format(n, n == 1 and "" or "s"), C.accent, after = after } or after
-            end
+            f.msg = P.InviteClick(function() return P.Invite.Setup(D.ToSetup()) end, "Everyone in the grid is already here.")
             f:Refresh()
         end })
-    f.invite:SetPoint("RIGHT", f.save, "LEFT", -8, 0)
+    f.invite.alt:SetText("Invite the rest") -- the widest of its texts, so changing them moves nothing
+    f.invite:SetPoint("RIGHT", f.saveAs, "LEFT", -8, 0)
     f.editing = T.Text(f, "mono", 10.5, C.dim)
     f.editing:SetPoint("TOPLEFT", f.name, "BOTTOMLEFT", 2, -8)
     f.msgText = T.Text(f, "medium", 12, C.quiet)
@@ -416,6 +470,8 @@ local function Build(f, ctx)
     f.legend = T.Text(f, "medium", 11.5, C.dim)
     f.legend:SetPoint("TOPLEFT", W.PAD_L, -84 - 2 * cardH - GAP - 14)
     f.legend:SetText("Seats run top to bottom. Empty seats close up. The raid leader always sits first in their group.")
+    f.progress = T.Text(f, "mono", 11, C.quiet)
+    f.progress:SetPoint("TOPLEFT", f.legend, "BOTTOMLEFT", 0, -8)
 
     -- Pool
     local pool = W.Card(f)
@@ -428,7 +484,6 @@ local function Build(f, ctx)
         function() return f.source end,
         function(v)
             f.source = v
-            if v == "guild" and C_GuildInfo and C_GuildInfo.GuildRoster then pcall(C_GuildInfo.GuildRoster) end
             f:Refresh()
         end)
     f.sources.minPill = 64
@@ -518,8 +573,9 @@ local function Build(f, ctx)
     function f:Paint()
         local d = D.Ensure()
         local group, inGroup = self.group, self.inGroup
-        if not group then group, inGroup = ReadGroup() end
+        if not group then group, inGroup = P.ReadGroup() end
         local guild = self.guild or P.GuildState()
+        local leadG, leadK = D.LeaderSeat(group)
         local seen = {} -- id -> the first seat with that player (slots run group by group, seat by seat: setup order)
         for _, sl in ipairs(self.slots) do
             local entry = d.groups[sl.g][sl.k]
@@ -532,6 +588,11 @@ local function Build(f, ctx)
             elseif s.id then
                 seen[s.id] = sl
             end
+            if s.away or not inGroup and s.id then
+                local state, at = P.Invite.State(entry, group, guild)
+                if state == "invited" then s.tip = s.tip .. "\nInvited " .. at .. "." end
+            end
+            if leadG == sl.g and leadK == sl.k then s.tip = s.tip .. "\nLeads the raid, so will sit first in this group." end
             sl.text:SetText(s.text)
             sl.text:SetTextColor(T.RGBA(s.color, s.offline and OFFLINE_A or nil))
             sl.color, sl.tip = s.color, s.tip
@@ -556,29 +617,34 @@ local function Build(f, ctx)
     function f:Refresh()
         local d = D.Ensure()
         if not self.name.box:HasFocus() then self.name:SetText(d.name) end
-        local src = d.src and S.Get(d.src)
-        if not src then d.src = nil end
+        if d.src and not S.Index(d.src) then d.src = nil end
+        local src = d.src
         self.editing:SetText(src and ("editing saved setup · " .. src.name) or "new setup, not saved yet")
-        local m = self.msg
-        if m and m.after and not P.Invite.Busy() then
-            m = m.after
-            self.msg = m
-        end
+        local m = P.InviteMsg(self.msg)
         self.msgText:SetText(m and m[1] or "")
         self.msgText:SetTextColor(T.RGBA(m and m[2] or C.quiet))
         local inRaid = IsInRaid()
         self.fromRaid:SetActive(inRaid)
         self.apply:SetActive(inRaid and not P.Sort.Busy())
-        local named = false
+        self.saveAs:SetActive(src ~= nil)
+        local named, entries = false, {}
         for g = 1, 8 do
             for k = 1, 5 do
                 local n = d.groups[g][k]
-                if n ~= "" and not P.ClassOf(n) then named = true end
+                if n ~= "" and not P.ClassOf(n) then named = true; entries[#entries + 1] = n end
             end
         end
-        self.invite:SetActive(named and not P.Invite.Busy())
-        self.group, self.inGroup = ReadGroup()
+        self.group, self.inGroup = P.ReadGroup()
         self.guild = P.GuildState()
+        local busy = P.Invite.Busy()
+        local progress = P.Invite.Progress(entries, self.group, self.inGroup, self.guild)
+        self.invite:SetText(busy and "Stop invites" or progress and "Invite the rest" or "Invite")
+        self.invite:SetActive(named or busy)
+        self.progress:SetText(named and progress or "")
+        local lg, lk, leader = D.LeaderSeat(self.group)
+        self.legend:SetText(lg and ("%s leads the raid, so will sit first in group %d, not in seat %d. The others shift down."):format(leader, lg, lk)
+            or "Seats run top to bottom. Empty seats close up. The raid leader always sits first in their group.")
+        self.legend:SetTextColor(T.RGBA(lg and C.warn or C.dim))
         self:Paint()
         self.sources:Refresh()
         for _, ch in ipairs(self.chips) do ch.text:SetTextColor(T.RGBA(T.Class(ch.class))) end
@@ -608,21 +674,10 @@ local function Build(f, ctx)
     end)
 end
 
--- Guild members log in and out: seats and the guild pool follow, at most once a second.
-local guildQueued
-P.On("GUILD_ROSTER_UPDATE", function()
-    if guildQueued or not (page and page:IsVisible()) then return end
-    guildQueued = true
-    C_Timer.After(1, function()
-        guildQueued = false
-        if page and page:IsVisible() then page:Refresh() end
-    end)
-end)
-
 P.AddPage({
     key = "builder", name = "Builder", icon = "Builder",
     title = "Builder", subtitle = "Lay out groups and seats by hand, then save or apply.",
-    hint = "Drag names into seats. Double-click a seat to type, right-click to clear.",
+    hint = "Drag names into seats. Double-click a seat to type, right-click to clear.", guild = true,
     Build = Build,
     Refresh = function(f) f:Refresh() end,
 })
