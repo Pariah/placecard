@@ -11,7 +11,9 @@
 --
 -- Driver: one API call at a time. After each call it waits for GROUP_ROSTER_UPDATE (or a timeout), reads the raid
 -- and compares it with the prediction. Match -> next call, no sooner than sort.interval after the last one.
--- Anything else -> a new pass, planned from the raid as it is. Bounded passes and calls; then a report.
+-- A call that hasn't shown its effect yet is still in flight, whatever else changed: keep waiting for it (or the
+-- timeout). Anything else -> a new pass, planned from the raid as it is. Bounded passes and calls; then a report.
+-- Combat pauses the sort (sort.resume; off: ends it) and it picks up once nobody has been fighting for a moment.
 local _, P = ...
 
 local Sort = {}
@@ -21,6 +23,8 @@ Sort.MAX_PASSES = 8
 Sort.MAX_CALLS = 300
 Sort.TIMEOUT = 3
 Sort.MIN_INTERVAL = 0.2
+Sort.PAUSE_MAX = 300 -- combat may hold a sort up this long in all; then it ends
+Sort.SETTLE = 2      -- seconds without anyone in combat before a paused sort goes on
 
 --------------------------------------------------------------------------------
 -- Model
@@ -334,7 +338,7 @@ function Sort.CanMove()
     return false
 end
 
--- Names of raiders in combat, or nil.
+-- Raiders in combat as text ("A, B, C and 12 more"), or nil.
 function Sort.Fighting(raid)
     local list
     for i = 1, 40 do
@@ -344,14 +348,17 @@ function Sort.Fighting(raid)
             list[#list + 1] = m.name
         end
     end
-    return list and table.concat(list, ", ")
+    if not list then return nil end
+    local text = table.concat(list, ", ", 1, math.min(3, #list))
+    return #list > 3 and ("%s and %d more"):format(text, #list - 3) or text
 end
 
+-- Who is in the raid and who leads it: when this changes the setup is resolved again.
 local function membersKey(raid)
     local names = {}
     for name in pairs(raid.byName) do names[#names + 1] = name end
     table.sort(names)
-    return table.concat(names, "\n")
+    return table.concat(names, "\n") .. "\n\n" .. (raid.leader or "")
 end
 
 -- Where the raid is off target: { { name, group, want, seat, wantSeat }, ... }.
@@ -383,10 +390,16 @@ Sort.last = nil -- the last report
 
 function Sort.Busy() return run ~= nil end
 
--- The sort in progress: { name, calls, passes, secs }, or nil.
+-- Seconds spent sorting so far, pauses left out.
+local function elapsed(r)
+    return GetTime() - r.started - r.pausedFor - (r.pausedAt and GetTime() - r.pausedAt or 0)
+end
+
+-- The sort in progress: { name, calls, passes, secs, paused = who is fighting (text) or nil }, or nil.
 function Sort.Progress()
     if not run then return nil end
-    return { name = run.name, calls = run.calls, passes = run.passes, secs = GetTime() - run.started }
+    return { name = run.name, calls = run.calls, passes = run.passes, secs = elapsed(run),
+        paused = run.pausedAt and run.fighting or nil }
 end
 
 local function interval()
@@ -403,6 +416,16 @@ local function same(actual, want, withIndex)
         if not want[name] then return false end
     end
     return true
+end
+
+-- Did the call's own effect happen, whatever else changed? (Members who left can't be moved any more: true.)
+local function landed(op, before, now)
+    local a, was = now.at[op.a], before.at[op.a]
+    if not a or not was then return true end
+    if op.kind == "move" then return a.group == op.g end
+    local b, wasB = now.at[op.b], before.at[op.b]
+    if not b or not wasB then return true end
+    return a.group == wasB.group and b.group == was.group
 end
 
 local function report(r)
@@ -442,16 +465,30 @@ local function finish(ok, reason)
     run = nil
     if r.timer then r.timer:Cancel() end
     local raid = P.ReadRaid()
-    local misplaced = Sort.Misplaced(raid, r.target, r.seats)
+    -- someone may have come or gone since the last pass
+    if IsInRaid() and membersKey(raid) ~= r.members then
+        local fine, target = pcall(P.Plan.Resolve, r.setup, raid)
+        if fine then r.target = target end
+    end
+    local fine, misplaced = pcall(Sort.Misplaced, raid, r.target, r.seats)
+    if not fine then misplaced = {} end
     local notes = {}
     for _, n in ipairs(r.target.notes) do notes[#notes + 1] = n end
     for _, n in ipairs(r.extra) do notes[#notes + 1] = n end
     if ok and #misplaced > 0 then ok, reason = false, "not fully sorted" end
     report({ setup = r.name, ok = ok, reason = reason, notes = notes, misplaced = misplaced, calls = r.calls,
-        passes = r.passes, secs = GetTime() - r.started, seats = r.seats, unlisted = r.target.unlisted })
+        passes = r.passes, secs = elapsed(r), seats = r.seats, unlisted = r.target.unlisted })
 end
 
 function Sort.Stop(reason) finish(false, reason or "stopped") end
+
+-- Runs a piece of the driver. A Lua error in it ends the sort with a report instead of leaving it "already sorting".
+local function guarded(fn, ...)
+    local ok, err = pcall(fn, ...)
+    if ok then return end
+    geterrorhandler()(err)
+    if run then finish(false, "stopped by an error in Placecard") end
+end
 
 -- One timer at a time; a stale one finds a different generation and does nothing.
 local function later(delay, fn)
@@ -462,32 +499,74 @@ local function later(delay, fn)
     r.timer = C_Timer.NewTimer(math.max(0, delay), function()
         if run == r and r.gen == gen then
             r.timer = nil
-            fn()
+            guarded(fn)
         end
     end)
 end
 
 local step, newPass
 
+-- Combat: end the sort, or with sort.resume hold it until nobody has been fighting for SETTLE seconds. The plan is
+-- thrown away either way: a resumed sort starts from the raid as it is then.
+local function waitOut()
+    local r = run
+    if not IsInRaid() then return finish(false, "you left the raid") end
+    if not Sort.CanMove() then return finish(false, "you lost lead/assist") end
+    if P.db.sort.resume == false then return finish(false, "combat started") end
+    if r.pausedFor + GetTime() - r.pausedAt > Sort.PAUSE_MAX then return finish(false, "combat went on too long") end
+    local fighting = Sort.Fighting(P.ReadRaid())
+    if fighting then
+        r.quietAt = nil
+        if fighting ~= r.fighting then
+            r.fighting = fighting
+            P.Notify("sort")
+        end
+    else
+        r.quietAt = r.quietAt or GetTime()
+        if GetTime() - r.quietAt >= Sort.SETTLE then
+            r.pausedFor = r.pausedFor + GetTime() - r.pausedAt
+            r.pausedAt, r.quietAt, r.fighting, r.tries = nil, nil, nil, 0
+            P.Notify("sort")
+            return newPass()
+        end
+    end
+    later(1, waitOut)
+end
+
+local function combat(who)
+    local r = run
+    if r.pausedAt then return end
+    if P.db.sort.resume == false then return finish(false, "combat started" .. (who and " (" .. who .. ")" or "")) end
+    r.waiting, r.pausedAt, r.quietAt, r.fighting = nil, GetTime(), nil, who or "you"
+    if P.db.sort.chat and not r.saidPaused then
+        r.saidPaused = true
+        P.Print(("%s paused: combat. It goes on when everyone is out; /pc stop cancels it."):format(r.name))
+    end
+    P.Notify("sort")
+    later(1, waitOut)
+end
+
 local function guard(raid)
     if not IsInRaid() then finish(false, "you left the raid") return false end
     if not Sort.CanMove() then finish(false, "you lost lead/assist") return false end
     local fighting = Sort.Fighting(raid)
-    if fighting then finish(false, "combat started (" .. fighting .. ")") return false end
+    if fighting then combat(fighting) return false end
     return true
 end
 
 newPass = function()
     local r = run
-    r.passes = r.passes + 1
     r.waiting = nil
-    if r.passes > Sort.MAX_PASSES then return finish(false, "the raid didn't settle") end
     local raid = P.ReadRaid()
     if not guard(raid) then return end
+    r.passes = r.passes + 1
+    r.tries = r.tries + 1
     if membersKey(raid) ~= r.members then
+        r.tries = 1 -- people coming and going isn't the raid refusing to settle (MAX_CALLS still bounds it)
         r.members = membersKey(raid)
         r.target = P.Plan.Resolve(r.setup, raid)
     end
+    if r.tries > Sort.MAX_PASSES then return finish(false, "the raid didn't settle") end
     r.extra = {}
     r.ops = Sort.Plan(Sort.Model(raid), r.target, r.seats, r.extra)
     r.i = 1
@@ -529,8 +608,10 @@ function Sort.Check(timedOut)
         r.waiting = nil
         r.i = r.i + 1
         later(wait, step)
-    elseif not timedOut and same(now, r.before.at, true) then
-        return -- an unrelated roster update; keep waiting for ours
+    elseif not timedOut and not landed(op, r.before, now) then
+        -- someone else's roster update (a join, a leave, a move by hand). Planning now would check the next call
+        -- against this one's result, and every one after it: keep waiting for ours
+        return
     else
         r.waiting = nil
         later(wait, newPass)
@@ -547,18 +628,18 @@ function Sort.Start(setup, name)
     local fighting = Sort.Fighting(raid)
     if fighting then return false, "someone is in combat (" .. fighting .. ")" end
     run = { setup = setup, name = name or setup.name or "Setup", seats = P.db.sort.seats ~= false, calls = 0,
-        passes = 0, gen = 0, started = GetTime(), extra = {}, members = membersKey(raid),
+        passes = 0, gen = 0, tries = 0, started = GetTime(), pausedFor = 0, extra = {}, members = membersKey(raid),
         target = P.Plan.Resolve(setup, raid) }
     setup.used = time()
     P.Notify("sort")
-    newPass()
+    guarded(newPass)
     return true
 end
 
 P.On("GROUP_ROSTER_UPDATE", function()
-    if run and run.waiting then Sort.Check(false) end
+    if run and run.waiting then guarded(Sort.Check, false) end
 end)
 
 P.On("PLAYER_REGEN_DISABLED", function()
-    if run then finish(false, "combat started") end
+    if run then guarded(combat) end
 end)

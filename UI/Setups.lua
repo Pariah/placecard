@@ -1,4 +1,4 @@
--- Setups page: import (one or many via #Title), the saved list (Apply, Edit, Export, Rename, Delete), Save current raid,
+-- Setups page: import (one or many via #Title), the saved list (Apply, Edit, Duplicate, Export, Rename, Delete), Save current raid,
 -- and the last sort (progress while it runs, then the report).
 local _, P = ...
 local T, W = P.Theme, P.W
@@ -30,21 +30,37 @@ end
 --------------------------------------------------------------------------------
 -- Saved setup rows
 --------------------------------------------------------------------------------
-local function EndRename(row, save)
-    if not row.renaming then return end
-    local i = row.index
-    if save then
-        local name = row.rename:GetText()
-        if not S.Rename(i, name) then
-            local taken = P.Trim(name) ~= "" and P.Trim(name) ~= (S.Get(i) or {}).name
-            page.notice = { taken and ("A setup called \"" .. P.Trim(name) .. "\" already exists.") or "A setup needs a name.", C.bad }
-        end
-    end
+local function CloseRename(row)
     row.renaming = false
+    row.rename.box:ClearFocus()
     row.rename:Hide()
     row.name:Show()
     row.meta:Show()
+end
+
+local function EndRename(row, save)
+    if not row.renaming then return end
+    local i = S.Index(row.setup)
+    if save and i then
+        local name = row.rename:GetText()
+        if not S.Rename(i, name) then
+            local taken = P.Trim(name) ~= "" and P.Trim(name) ~= row.setup.name
+            page.notice = { taken and ("A setup called \"" .. P.Trim(name) .. "\" already exists.") or "A setup needs a name.", C.bad }
+        end
+    end
+    CloseRename(row)
     page:Refresh()
+end
+
+local function StartRename(row)
+    for _, other in ipairs(page.rows) do if other ~= row then EndRename(other, false) end end
+    row.renaming = true
+    row.name:Hide()
+    row.meta:Hide()
+    row.rename:SetText(row.setup.name)
+    row.rename:Show()
+    row.rename.box:SetFocus()
+    row.rename.box:HighlightText()
 end
 
 local function Row(parent, i)
@@ -55,14 +71,13 @@ local function Row(parent, i)
     row.name:SetPoint("TOPLEFT", 18, -12)
     row.meta = T.Text(row, "mono", 10.5, C.dim)
     row.meta:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -5)
-    row.rename = W.Input(row, 260, "Setup name")
+    row.rename = W.Input(row, 360, "Setup name")
     row.rename:SetPoint("LEFT", 12, 0)
     row.rename:Hide()
-    row.rename.box:SetMaxLetters(60)
     row.rename.box:SetScript("OnEnterPressed", function() EndRename(row, true) end)
     row.rename.box:SetScript("OnEscapePressed", function() EndRename(row, false) end)
 
-    local function setup() return S.Get(row.index) end
+    local function setup() return row.setup end
     row.apply = W.Button(row, "Apply", { style = "primary", height = 28, tip = "Sort the raid to match this setup.",
         onClick = function()
             local s = setup()
@@ -71,33 +86,44 @@ local function Row(parent, i)
             if not ok then page.notice = { "Can't sort: " .. why .. ".", C.bad } end
             page:Refresh()
         end })
-    row.edit = W.Button(row, "Edit", { height = 28, tip = "Open it in the Builder.",
-        onClick = function() P.Draft.Load(row.index); P.OpenWindow("builder") end })
+    row.edit = W.Button(row, "Edit", { height = 28,
+        tip = "Open it in the Builder. Asks first when the Builder holds unsaved changes." })
+    W.Confirm(row.edit, "Edit", "Discard?", function()
+        P.Draft.Load(S.Index(row.setup))
+        P.OpenWindow("builder")
+    end, function() return P.Draft.Dirty() end)
+    row.dup = W.Button(row, "Duplicate", { style = "ghost", height = 28,
+        tip = "Makes a copy below this one, ready to rename. This one stays as it is.",
+        onClick = function()
+            local copy = S.Duplicate(S.Index(row.setup))
+            for _, other in ipairs(page.rows) do
+                if copy and other.setup == copy and other:IsShown() then StartRename(other) end
+            end
+        end })
     row.export = W.Button(row, "Export", { style = "ghost", height = 28,
         onClick = function()
             local s = setup()
             P.ShowText("Export: " .. s.name, S.Export(s, true), "Ctrl+C copies it. Import it anywhere Placecard runs.")
         end })
     row.renameB = W.Button(row, "Rename", { style = "ghost", height = 28,
-        onClick = function()
-            for _, other in ipairs(page.rows) do if other ~= row then EndRename(other, false) end end
-            row.renaming = true
-            row.name:Hide()
-            row.meta:Hide()
-            row.rename:SetText(setup().name)
-            row.rename:Show()
-            row.rename.box:SetFocus()
-            row.rename.box:HighlightText()
-        end })
+        onClick = function() StartRename(row) end })
     row.delete = W.Button(row, "Delete", { style = "ghost", height = 28, tip = "Click twice to delete." })
-    W.Confirm(row.delete, "Delete", "Sure?", function() S.Delete(row.index) end)
+    W.Confirm(row.delete, "Delete", "Sure?", function() S.Delete(S.Index(row.setup)) end)
     row.delete:SetPoint("RIGHT", -14, 0)
     row.renameB:SetPoint("RIGHT", row.delete, "LEFT", -6, 0)
     row.export:SetPoint("RIGHT", row.renameB, "LEFT", -6, 0)
-    row.edit:SetPoint("RIGHT", row.export, "LEFT", -6, 0)
+    row.dup:SetPoint("RIGHT", row.export, "LEFT", -6, 0)
+    row.edit:SetPoint("RIGHT", row.dup, "LEFT", -6, 0)
     row.apply:SetPoint("RIGHT", row.edit, "LEFT", -6, 0)
-    function row:Set(index, s)
-        self.index = index
+    row.name:SetPoint("TOPRIGHT", row.apply, "TOPLEFT", -12, 2) -- level with its TOPLEFT, so a long name truncates
+    function row:Set(s)
+        if self.setup ~= s then
+            -- the list moved: an open rename or a "Sure?" was about another setup
+            if self.renaming then CloseRename(self) end
+            self.delete:Disarm()
+            self.edit:Disarm()
+        end
+        self.setup = s
         self.name:SetText(s.name)
         self.meta:SetText(Meta(s))
         self.apply:SetActive(not P.Sort.Busy())
@@ -126,7 +152,6 @@ local function Build(f, c)
     f.imp = imp
     f.title = W.Input(imp, 280, "Title (optional)")
     f.title:SetPoint("TOPLEFT", 18, -18)
-    f.title.box:SetMaxLetters(60)
     f.paste = W.TextArea(imp, "1-Ben Forcer,Pariah Xlsx,Vai Pink,...,2-Blayne Ashbringer,...")
     f.paste:SetPoint("TOPLEFT", f.title, "BOTTOMLEFT", 0, -10)
     f.paste:SetPoint("RIGHT", imp, "RIGHT", -18, 0)
@@ -172,7 +197,8 @@ local function Build(f, c)
     f.empty:SetPoint("LEFT", 18, 0)
     f.empty:SetText("No setups yet. Paste one above, or save the current raid.")
     f.rows = {}
-    f.notice = nil
+    f.notice = (P.setAside or 0) > 0 and { ("%d saved item%s couldn't be read and %s set aside (kept in PlacecardDB.damaged)."):format(
+        P.setAside, P.setAside == 1 and "" or "s", P.setAside == 1 and "was" or "were"), C.warn } or nil
 
     -- 03 Last sort
     f.h3 = W.Heading(body, 3, "Last sort")
@@ -202,11 +228,14 @@ local function Build(f, c)
                 row = Row(self.saved, i)
                 self.rows[i] = row
             end
-            if not row.renaming then row:Set(i, s) end
+            row:Set(s)
             row:Show()
         end
         for i = #list + 1, #self.rows do
-            EndRename(self.rows[i], false)
+            CloseRename(self.rows[i])
+            self.rows[i].delete:Disarm()
+            self.rows[i].edit:Disarm()
+            self.rows[i].setup = nil
             self.rows[i]:Hide()
         end
         self.empty:SetShown(#list == 0)
@@ -217,10 +246,12 @@ local function Build(f, c)
         self.stop:SetShown(busy ~= nil)
         local notice = self.notice
         if busy then
-            self.lastHead:SetText(("Sorting %s"):format(busy.name))
-            self.lastHead:SetTextColor(T.RGBA(C.accent))
+            self.lastHead:SetText((busy.paused and "Paused: %s" or "Sorting %s"):format(busy.name))
+            self.lastHead:SetTextColor(T.RGBA(busy.paused and C.warn or C.accent))
             self.lastMeta:SetText(("%d moves · pass %d · %.0fs"):format(busy.calls, busy.passes, busy.secs))
-            self.lastBody:SetText("Groups first, then seats. It stops if anyone enters combat.")
+            self.lastBody:SetText(busy.paused and ("In combat: %s. It goes on when everyone is out. Stop cancels it."):format(busy.paused)
+                or P.db.sort.resume == false and "Groups first, then seats. It stops if anyone enters combat."
+                or "Groups first, then seats. It pauses while anyone is in combat.")
         elseif r then
             self.lastHead:SetText(r.ok and (r.setup .. " is sorted") or (r.setup .. ": " .. r.reason))
             self.lastHead:SetTextColor(T.RGBA(r.ok and C.good or C.bad))

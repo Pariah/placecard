@@ -1,6 +1,7 @@
 -- The window: sidebar (brand, page nav, version + sort status), ruled header (eyebrow, title, subtitle, close),
 -- page body, footer (hint left, the page's reset right). Pages register with P.AddPage(def):
---   def = { key, name, icon, title, subtitle, hint, Build(frame, ctx), Refresh(frame), Reset(), resetTip }
+--   def = { key, name, icon, title, subtitle, hint, Build(frame, ctx), Refresh(frame), Reset(), resetTip,
+--           guild = true (shows guild online state: redrawn on guild updates) }
 --   ctx = { width = body width, height = body height, px = one pixel }
 -- P.OpenWindow(key), P.ToggleWindow(), P.ShowText(title, text, note) (a copy panel over the page).
 local _, P = ...
@@ -265,7 +266,7 @@ local function Build(scale)
     function O:Status()
         local s = P.Sort.Progress()
         if s then
-            self.status:SetText(("%ssorting · %d|r"):format(T.Code(C.accent), s.calls))
+            self.status:SetText(("%s%s · %d|r"):format(T.Code(s.paused and C.warn or C.accent), s.paused and "paused" or "sorting", s.calls))
         else
             self.status:SetText("/pc")
         end
@@ -274,6 +275,8 @@ local function Build(scale)
     function O:Open(key)
         self.page = Page(key) and key or P.PAGES[1].key
         self.copy:Hide()
+        -- pages that show who is offline want a fresh guild roster (the server limits how often it answers)
+        if Page(self.page).guild and C_GuildInfo and C_GuildInfo.GuildRoster then pcall(C_GuildInfo.GuildRoster) end
         self:Rebuild()
     end
 
@@ -296,7 +299,18 @@ P.Listen("sort", function()
     if O.page == "setups" then O:Rebuild() end
 end)
 P.On("GROUP_ROSTER_UPDATE", function()
-    if O and O:IsShown() and not P.Sort.Busy() then O:Rebuild() end
+    local s = P.Sort.Progress()
+    if O and O:IsShown() and (not s or s.paused) then O:Rebuild() end
+end)
+-- Guild members log in and out: pages that show it follow, at most once a second.
+local guildQueued
+P.On("GUILD_ROSTER_UPDATE", function()
+    if guildQueued or not (O and O:IsShown() and Page(O.page).guild) then return end
+    guildQueued = true
+    C_Timer.After(1, function()
+        guildQueued = false
+        if O and O:IsShown() and Page(O.page).guild then O:Rebuild() end
+    end)
 end)
 
 function P.OpenWindow(key)

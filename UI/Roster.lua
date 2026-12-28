@@ -1,4 +1,4 @@
--- Roster page: import KEY-Name pairs, see who of them is in the raid, invite the roster, copy it, clear it.
+-- Roster page: import KEY-Name pairs, see who of them is here, invited or offline, invite the rest, copy it, clear it.
 local _, P = ...
 local T, W = P.Theme, P.W
 local C = T.C
@@ -21,7 +21,6 @@ local function Build(f, ctx)
     f.imp:SetSize(width, 10)
     f.title = W.Input(f.imp, 280, "Title (optional)")
     f.title:SetPoint("TOPLEFT", 18, -18)
-    f.title.box:SetMaxLetters(60)
     f.paste = W.TextArea(f.imp, "PROTWARR1-Midori One,HPALA1-Happyjoe,...")
     f.paste:SetPoint("TOPLEFT", f.title, "BOTTOMLEFT", 0, -10)
     f.paste:SetPoint("RIGHT", f.imp, "RIGHT", -18, 0)
@@ -62,18 +61,9 @@ local function Build(f, ctx)
             P.ShowText("Roster" .. (r.title and (": " .. r.title) or ""), table.concat(parts, ","))
         end })
     f.invite = W.Button(body, "Invite roster", { style = "primary", height = 26,
-        tip = "Invite everyone on the roster who isn't in your group yet.",
-        onClick = function()
-            local n, why = P.Invite.Roster()
-            if not n then
-                f.listMsg = { "Can't invite: " .. why .. ".", C.bad }
-            elseif n == 0 then
-                f.listMsg = { "Everyone on the roster is already here.", C.good }
-            else
-                f.listMsg = { ("Inviting %d player%s…"):format(n, n == 1 and "" or "s"), C.accent }
-            end
-            f:Refresh()
-        end })
+        tip = "Invite everyone on the roster who isn't in your group yet. Click again to stop.",
+        onClick = function() f.listMsg = P.InviteClick(P.Invite.Roster, "Everyone on the roster is already here."); f:Refresh() end })
+    f.invite.alt:SetText("Invite the rest") -- the widest of its texts, so changing them moves nothing
     f.clear:SetPoint("RIGHT", body, "TOPRIGHT", -W.PAD_R, 0)
     f.copy:SetPoint("RIGHT", f.clear, "LEFT", -6, 0)
     f.invite:SetPoint("RIGHT", f.copy, "LEFT", -6, 0)
@@ -87,7 +77,7 @@ local function Build(f, ctx)
     f.listText = T.Text(f.list, "medium", 12, C.quiet)
     f.listText:SetPoint("TOPRIGHT", -18, -15)
     f.listText:SetJustifyH("RIGHT")
-    local cols = { { "KEY", 18 }, { "NAME", 18 + width * 0.26 }, { "IN RAID", 18 + width * 0.70 } }
+    local cols = { { "KEY", 18 }, { "NAME", 18 + width * 0.26 }, { "STATUS", 18 + width * 0.70 } }
     f.heads = {}
     for i, c in ipairs(cols) do
         local h = T.Text(f.list, "caps", 9.5, C.dim)
@@ -118,39 +108,48 @@ local function Build(f, ctx)
         local m = self.msg
         self.impMsg:SetText(m and m[1] or "")
         self.impMsg:SetTextColor(T.RGBA(m and m[2] or C.quiet))
-        local lm = self.listMsg
-        if lm and lm[2] == C.accent and not P.Invite.Busy() then lm = { "Invites sent.", C.good } end
+        local lm = P.InviteMsg(self.listMsg)
         self.listText:SetText(lm and lm[1] or "")
         self.listText:SetTextColor(T.RGBA(lm and lm[2] or C.quiet))
         local r = P.db.roster
         local order = r.order or {}
         local n = #order
         self.info:SetText(n > 0 and (r.title or "Roster") or "No roster yet")
-        self.infoMeta:SetText(n > 0 and (("%d players%s"):format(n, r.t and (" · imported " .. date("%d/%m %H:%M", r.t)) or "")) or "Import one above.")
+        local group, inGroup = P.ReadGroup()
+        local guild = P.GuildState()
+        local progress = P.Invite.Progress(S.RosterNames(), group, inGroup, guild)
+        self.infoMeta:SetText(n > 0 and (("%d players · %s"):format(n, progress
+            or r.t and ("imported " .. date("%d/%m %H:%M", r.t)) or "")) or "Import one above.")
         self.copy:SetActive(n > 0)
         self.clear:SetActive(n > 0)
-        self.invite:SetActive(n > 0 and not P.Invite.Busy())
+        local busy = P.Invite.Busy()
+        self.invite:SetText(busy and "Stop invites" or progress and "Invite the rest" or "Invite roster")
+        self.invite:SetActive(n > 0 or busy)
         for _, h in ipairs(self.heads) do h:SetShown(n > 0) end
-        local raid = P.ReadRaid()
-        local inRaid = IsInRaid()
+        local LOOK = { here = C.good, offline = C.warn, invited = C.accent, away = C.bad }
         for i, key in ipairs(order) do
             local row = self.rows[i] or Row(i)
             self.rows[i] = row
             local name = r.keys[key] or ""
-            local m2 = inRaid and P.Plan.Match(raid, name)
+            local state, x = P.Invite.State(name, group, guild)
+            local m2 = (state == "here" or state == "offline") and x or nil
             row.key:SetText(key)
             row.name:SetText(name)
             row.name:SetTextColor(T.RGBA(T.Class(m2 and m2.class or P.KnownClass(name))))
-            if not inRaid then
-                row.state:SetText("–")
-                row.state:SetTextColor(T.RGBA(C.disabled))
-            elseif m2 then
-                row.state:SetText(m2.online == false and "offline" or ("group " .. m2.group))
-                row.state:SetTextColor(T.RGBA(m2.online == false and C.warn or C.good))
+            local text, color
+            if state == "here" then
+                text = m2.group and ("group " .. m2.group) or "in the group"
+            elseif state == "offline" then
+                text = m2 and m2.group and ("offline, group " .. m2.group) or "offline"
+            elseif state == "invited" then
+                text = "invited " .. x
+            elseif inGroup then
+                text = "not here"
             else
-                row.state:SetText("not here")
-                row.state:SetTextColor(T.RGBA(C.bad))
+                text, color = "–", C.disabled
             end
+            row.state:SetText(text)
+            row.state:SetTextColor(T.RGBA(color or LOOK[state]))
             row:Show()
         end
         for i = n + 1, #self.rows do self.rows[i]:Hide() end
@@ -186,7 +185,7 @@ end
 P.AddPage({
     key = "roster", name = "Roster", icon = "Roster",
     title = "Roster", subtitle = "Who's signed up: KEY-Name pairs from your sheet.",
-    hint = "Invites go out four at a time.",
+    hint = "Invites go out four at a time.", guild = true,
     Build = Build,
     Refresh = function(f) f:Refresh() end,
     Count = function() local n = #(P.db.roster.order or {}); return n > 0 and tostring(n) or "" end,
