@@ -6,7 +6,9 @@
 --   W.Scroll(parent)                       scroll frame; .content is the child to fill, :SetContentHeight(h)
 --   W.Input(parent, width, hint)           one-line field; .box is the EditBox; :GetText/:SetText
 --   W.TextArea(parent, hint)               multi-line field (size it with points); .box is the EditBox
---   W.Confirm(button, label, armed, fn)    the first click arms ("Sure?"), a second within 4 s acts
+--   W.Confirm(button, label, armed, fn, needed)
+--                                          the first click arms ("Sure?"), a second within 4 s acts; when needed()
+--                                          says no, one click acts. :Disarm() takes the question back
 --   W.Heading(parent, n, text)             "01  TITLE ------"; place .num, the rest follows
 --   W.Card(parent)                         rounded box
 --   W.Brand(frame, width, h, logoX)        sidebar brand block
@@ -45,9 +47,16 @@ function W.Button(parent, text, o)
     b.alt:SetAlpha(0)
     b.alt:SetPoint("CENTER")
     b.alt:SetText("")
+    -- A font measures 0 until the game has loaded it, and a button made on a page that's already open gets no OnShow
+    -- to measure again: ask again on the next frames until there is a width.
+    local retry, tries = false, 0
     local function Fit()
-        if not o.width then
-            b:SetWidth(math.ceil(math.max(b.label:GetStringWidth(), b.alt:GetStringWidth()) + 26))
+        if o.width then return end
+        local w = b.label:GetStringWidth()
+        b:SetWidth(math.ceil(math.max(w, b.alt:GetStringWidth()) + 26))
+        if w < 1 and (b.label:GetText() or "") ~= "" and not retry and tries < 60 then
+            retry, tries = true, tries + 1
+            C_Timer.After(0, function() retry = false; Fit() end)
         end
     end
     if o.width then b:SetWidth(o.width) end
@@ -101,28 +110,31 @@ end
 
 -- Swaps a button's click for one that asks twice. The button is as wide as the wider of its two texts, so arming it
 -- moves nothing.
-function W.Confirm(button, label, armed, fn)
+function W.Confirm(button, label, armed, fn, needed)
     -- the invisible twin always holds the text not showing
     local function Show(self, on)
         self.alt:SetText(on and label or armed)
         self:SetText(on and armed or label)
     end
     Show(button, false)
-    button:SetScript("OnClick", function(self)
-        if not self.active then return end
+    local asked = 0
+    function button:Disarm()
         if self.armed then
             self.armed = nil
             Show(self, false)
+        end
+    end
+    button:SetScript("OnClick", function(self)
+        if not self.active then return end
+        if self.armed or (needed and not needed()) then
+            self:Disarm()
             fn()
         else
             self.armed = true
             Show(self, true)
-            C_Timer.After(4, function()
-                if self.armed then
-                    self.armed = nil
-                    Show(self, false)
-                end
-            end)
+            asked = asked + 1
+            local mine = asked
+            C_Timer.After(4, function() if asked == mine then self:Disarm() end end)
         end
     end)
 end
