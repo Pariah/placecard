@@ -1,5 +1,6 @@
 ## Interface: 16001
-## Title: Placecard
+## Title: |cff7ba7e6Xlibris|r Placecard
+## Group: Xlibris
 ## Notes: Import a raid setup and sort the raid to match it: every player in the right group and the right seat.
 ## Author: Xpariah
 ## Version: 0.1.0
