@@ -1,15 +1,14 @@
--- The window: sidebar (brand, page nav, version + sort status), ruled header (eyebrow, title, subtitle, close),
--- page body, footer (hint left, the page's reset right). Pages register with P.AddPage(def):
+-- The window: Xlibris's shared frame with Placecard's pages and the sort's status in the sidebar's foot. Pages register
+-- with P.AddPage(def):
 --   def = { key, name, icon, title, subtitle, hint, Build(frame, ctx), Refresh(frame), Reset(), resetTip,
 --           guild = true (shows guild online state: redrawn on guild updates) }
 --   ctx = { width = body width, height = body height, px = one pixel }
 -- P.OpenWindow(key), P.ToggleWindow(), P.ShowText(title, text, note) (a copy panel over the page).
-local _, P = ...
+local ADDON, P = ...
 local T, W = P.Theme, P.W
 local C = T.C
 
-local WIN_W, WIN_H, SIDE_W, HEAD_H, FOOT_H = 1440, 860, 210, 96, 52
-P.WIN = { W = WIN_W, H = WIN_H, SIDE = SIDE_W, HEAD = HEAD_H, FOOT = FOOT_H }
+local WIN_W, WIN_H = 1440, 860
 
 P.PAGES = {}
 function P.AddPage(def) P.PAGES[#P.PAGES + 1] = def end
@@ -18,25 +17,6 @@ local function Page(key)
 end
 
 local O -- the window
-local px = 1
-
--- A rule along a sidebar pane's edge that stops one pixel short of the sidebar's right rule (no pixel drawn twice).
-local function SideRule(pane, edge)
-    local t = pane:CreateTexture(nil, "BORDER")
-    t:SetColorTexture(T.RGBA(C.line))
-    T.Hairline(t)
-    t:SetPoint(edge .. "LEFT")
-    t:SetPoint(edge .. "RIGHT", -px, 0)
-    return t
-end
-
--- Shrink to fit small screens (never grow past 1).
-local function FitScale()
-    local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
-    if not (sw and sh and sw > 0 and sh > 0) then return 1 end
-    local fit = math.min(1, (sw - 40) / WIN_W, (sh - 40) / WIN_H)
-    return fit > 0 and fit or 1
-end
 
 --------------------------------------------------------------------------------
 -- Copy panel: a box over the page body with the text selected, for Ctrl+C.
@@ -90,170 +70,26 @@ end
 --------------------------------------------------------------------------------
 -- Build
 --------------------------------------------------------------------------------
-local function Build(scale)
-    O = CreateFrame("Frame", "PlacecardWindow", UIParent)
-    O:SetScale(scale)
-    px = T.Px(O)
-    O.builtPx = px
-    O:SetSize(WIN_W, WIN_H)
-    O:SetPoint("CENTER")
-    O:SetFrameStrata("DIALOG")
-    O:SetToplevel(true)
-    O:SetClampedToScreen(true)
-    O:EnableMouse(true)
-    O:SetMovable(true)
-    O:RegisterForDrag("LeftButton")
-    O:SetScript("OnDragStart", O.StartMoving)
-    O:SetScript("OnDragStop", function(self)
-        self:StopMovingOrSizing()
-        T.SnapToPixels(self)
-    end)
-    local listed
-    for _, name in ipairs(UISpecialFrames) do listed = listed or name == "PlacecardWindow" end
-    if not listed then tinsert(UISpecialFrames, "PlacecardWindow") end
-    O.shadow = T.Shadow(O)
-    T.Box(O, 10, C.window, C.border)
-
-    -- Sidebar
-    local side = CreateFrame("Frame", nil, O)
-    side:SetPoint("TOPLEFT", px, -px)
-    side:SetPoint("BOTTOMLEFT", px, px)
-    side:SetWidth(SIDE_W)
-    T.Fill(side, C.sidebar)
-    T.Line(side, "RIGHT", C.line)
-    local brand = CreateFrame("Frame", nil, side)
-    brand:SetPoint("TOPLEFT")
-    brand:SetPoint("TOPRIGHT")
-    brand:SetHeight(HEAD_H)
-    brand:SetClipsChildren(true)
-    SideRule(brand, "BOTTOM")
-    W.Brand(brand, SIDE_W, HEAD_H, 26)
-    local group = T.Text(side, "caps", 9.5, C.dim)
-    group:SetPoint("TOPLEFT", 24, -(HEAD_H + 22))
-    group:SetText("RAID SETUPS")
-    O.nav = {}
-    for i, def in ipairs(P.PAGES) do
-        local b = CreateFrame("Button", nil, side)
-        b:SetSize(SIDE_W - 24, 34)
-        b:SetPoint("TOPLEFT", 12, -(HEAD_H + 40 + (i - 1) * 36))
-        b.bg = T.Round(b, 6, C.accentSoft)
-        b.hover = T.Round(b, 6, C.hover, "BACKGROUND", 2)
-        b.hover:SetShown(false)
-        b.icon = T.Icon(b, def.icon, 16, C.dim)
-        b.icon:SetPoint("LEFT", 12, 0)
-        b.text = T.Text(b, "semibold", 13, C.quiet)
-        b.text:SetPoint("LEFT", b.icon, "RIGHT", 12, 0)
-        b.text:SetText(def.name)
-        b.count = T.Text(b, "mono", 10.5, C.dim)
-        b.count:SetPoint("RIGHT", -12, 0)
-        b.count:SetJustifyH("RIGHT")
-        b.key = def.key
-        b:SetScript("OnClick", function() O:Open(def.key) end)
-        b:SetScript("OnEnter", function(self) if O.page ~= self.key then self.hover:SetShown(true) end end)
-        b:SetScript("OnLeave", function(self) self.hover:SetShown(false) end)
-        O.nav[i] = b
-    end
-    local sfoot = CreateFrame("Frame", nil, side)
-    sfoot:SetPoint("BOTTOMLEFT")
-    sfoot:SetPoint("BOTTOMRIGHT")
-    sfoot:SetHeight(FOOT_H)
-    SideRule(sfoot, "TOP")
-    O.version = T.Text(sfoot, "mono", 11, C.dim)
-    O.version:SetPoint("LEFT", 18, 0)
-    O.version:SetText(P.version and ("v" .. P.version) or "")
-    O.status = T.Text(sfoot, "mono", 11, C.dim)
-    O.status:SetPoint("RIGHT", -18, 0)
-    O.status:SetJustifyH("RIGHT")
-
-    -- Header: ruled paper with a double rose margin
-    local head = CreateFrame("Frame", nil, O)
-    head:SetPoint("TOPLEFT", side, "TOPRIGHT", 0, 0)
-    head:SetPoint("TOPRIGHT", -px, -px)
-    head:SetHeight(HEAD_H)
-    head:SetClipsChildren(true)
-    T.Fill(head, C.header)
-    T.Line(head, "BOTTOM", C.line)
-    for _, x in ipairs({ 14, 16 }) do
-        local t = head:CreateTexture(nil, "BORDER")
-        t:SetColorTexture(T.RGBA(C.accent, 0.30))
-        T.Hairline(t, true)
-        t:SetPoint("TOPLEFT", x, 0)
-        t:SetPoint("BOTTOMLEFT", x, 0)
-    end
-    for _, y in ipairs({ 21, 43, 65, 87 }) do
-        local t = head:CreateTexture(nil, "BORDER")
-        t:SetColorTexture(1, 1, 1, 0.035)
-        T.Hairline(t)
-        t:SetPoint("TOPLEFT", 30, -y)
-        t:SetPoint("TOPRIGHT", 0, -y)
-    end
-    O.eyebrow = T.Text(head, "mono", 10.5, C.dim)
-    O.eyebrow:SetPoint("TOPLEFT", 34, -18)
-    O.title = T.Text(head, "heavy", 22, C.text)
-    O.title:SetPoint("TOPLEFT", O.eyebrow, "BOTTOMLEFT", 0, -6)
-    O.subtitle = T.Text(head, "medium", 12.5, C.quiet)
-    O.subtitle:SetPoint("TOPLEFT", O.title, "BOTTOMLEFT", 0, -5)
-    local close = CreateFrame("Button", nil, head)
-    close:SetSize(26, 26)
-    close:SetPoint("TOPRIGHT", -12, -10)
-    close.icon = T.Icon(close, "Close", 16, C.quiet)
-    close.icon:SetPoint("CENTER")
-    close:SetScript("OnClick", function() O:Hide() end)
-    close:SetScript("OnEnter", function(self) self.icon:SetVertexColor(T.RGBA(C.accent)) end)
-    close:SetScript("OnLeave", function(self) self.icon:SetVertexColor(T.RGBA(C.quiet)) end)
-
-    -- Footer
-    local foot = CreateFrame("Frame", nil, O)
-    foot:SetPoint("BOTTOMLEFT", side, "BOTTOMRIGHT", 0, 0)
-    foot:SetPoint("BOTTOMRIGHT", -px, px)
-    foot:SetHeight(FOOT_H)
-    T.Fill(foot, C.header)
-    T.Line(foot, "TOP", C.line)
-    O.hint = T.Text(foot, "medium", 12, C.dim)
-    O.hint:SetPoint("LEFT", 28, 0)
-    O.resetPage = W.Button(foot, "Reset page", { style = "ghost", height = 28 })
-    O.resetPage:SetPoint("RIGHT", -28, 0)
+local function Build(window, ctx)
+    O = window
     W.Confirm(O.resetPage, "Reset page", "Sure? Reset", function()
         local def = Page(O.page)
         if def and def.Reset then def.Reset() end
     end)
-    O.resetPage:SetScript("OnEnter", function(self)
+    O.resetPage:HookScript("OnEnter", function(self)
         local def = Page(O.page)
         W.Tip(self, def and def.resetTip)
     end)
-
-    -- Pages
-    local bodyW, bodyH = WIN_W - SIDE_W - 2 * px, WIN_H - HEAD_H - FOOT_H - 2 * px
-    local body = CreateFrame("Frame", nil, O)
-    body:SetPoint("TOPLEFT", head, "BOTTOMLEFT")
-    body:SetPoint("BOTTOMRIGHT", foot, "TOPRIGHT")
-    O.pages = {}
-    for _, def in ipairs(P.PAGES) do
-        local f = CreateFrame("Frame", nil, body)
-        f:SetAllPoints()
-        f:SetSize(bodyW, bodyH)
-        f:SetClipsChildren(true)
-        f:Hide()
-        def.Build(f, { width = bodyW, height = bodyH, px = px })
-        O.pages[def.key] = f
-    end
-    O.copy = BuildCopy(body)
+    for _, def in ipairs(P.PAGES) do def.Build(O.pages[def.key], ctx) end
+    O.copy = BuildCopy(O.body)
 
     function O:Rebuild()
         if not self:IsShown() then return end
         local key = self.page
         if not Page(key) then return end
-        local idx, def
-        for i, d in ipairs(P.PAGES) do
-            local on = d.key == key
-            if on then idx, def = i, d end
-            local b = self.nav[i]
-            b.bg:SetShown(on)
-            b.text:SetTextColor(T.RGBA(on and C.text or C.quiet))
-            b.icon:SetVertexColor(T.RGBA(on and C.accent or C.dim))
-            b.count:SetText(d.Count and d.Count() or "")
-            self.pages[d.key]:SetShown(on)
-        end
+        local def = Page(key)
+        local idx = self:Paint(key)
+        for i, d in ipairs(P.PAGES) do self.nav[i].count:SetText(d.Count and d.Count() or "") end
         self.eyebrow:SetText(("%s%02d|r · Placecard"):format(T.Code(C.accent), idx))
         self.title:SetText(def.title)
         self.subtitle:SetText(def.subtitle)
@@ -284,8 +120,17 @@ local function Build(scale)
         T.Repixel(self)
         self:Rebuild()
     end)
-    O:Hide()
     P.window = O
+end
+
+local win
+local function Window()
+    -- made on first use: every page has registered by then
+    win = win or W.Window({
+        global = "PlacecardWindow", width = WIN_W, height = WIN_H, group = "RAID SETUPS", version = P.version,
+        pages = P.PAGES, build = Build, reopen = function(page) P.OpenWindow(page) end,
+    })
+    return win:Get()
 end
 
 -- Data changed: redraw the open page (nav counts included).
@@ -314,14 +159,7 @@ P.On("GUILD_ROSTER_UPDATE", function()
 end)
 
 function P.OpenWindow(key)
-    local scale = FitScale()
-    if O and (math.abs(O:GetScale() - scale) > 1e-4 or math.abs(T.Px(O) - O.builtPx) > 1e-6) then
-        key = key or O.page
-        O:Hide()
-        T.Forget(O)
-        O = nil
-    end
-    if not O then Build(scale) end
+    Window()
     O:Show()
     O:Raise()
     T.SnapToPixels(O)
@@ -332,6 +170,4 @@ function P.ToggleWindow()
     if O and O:IsShown() then O:Hide() else P.OpenWindow() end
 end
 
-T.OnRescale(function()
-    if O and O:IsShown() then P.OpenWindow(O.page) end
-end)
+Xlibris.Register(ADDON, { open = function() P.OpenWindow() end })

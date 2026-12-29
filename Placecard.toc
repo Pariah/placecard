@@ -5,7 +5,12 @@
 ## Version: 0.1.0
 ## Category: Raid
 ## IconTexture: Interface\AddOns\Placecard\Media\Textures\Logo64
+## Dependencies: Xlibris
 ## SavedVariables: PlacecardDB
+## X-Xlibris: module
+## X-Xlibris-Accent: EE8FB3
+## X-Xlibris-Logo: Logo
+## X-Xlibris-Slash: /pc
 
 # Core: namespace, settings, events; name matching; setups and roster; resolving a setup; the sort; invites
 Core\Init.lua

@@ -29,8 +29,9 @@ Every behaviour has a switch on the Options page.
 
 ## Install
 
-Copy the `Placecard` folder into `World of Warcraft/_forever_/Interface/AddOns/`.
+Needs **Xlibris** (the look and window it shares with its sibling addons). Copy the `Xlibris` and `Placecard` folders into
+`World of Warcraft/_forever_/Interface/AddOns/`, then restart the game.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Bundled fonts keep their own licences, see [THIRD_PARTY.md](THIRD_PARTY.md).
+MIT, see [LICENSE](LICENSE).
