@@ -29,7 +29,7 @@ Every behaviour has a switch on the Options page.
 
 ## Install
 
-Needs **Xlibris** (the look and window it shares with its sibling addons). Copy the `Xlibris` and `Placecard` folders into
+Needs [**Xlibris**](https://github.com/Pariah/xlibris) (the look and window it shares with its sibling addons). Copy the `Xlibris` and `Placecard` folders into
 `World of Warcraft/_forever_/Interface/AddOns/`, then restart the game.
 
 ## License
