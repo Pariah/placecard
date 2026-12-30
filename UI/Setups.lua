@@ -6,6 +6,7 @@ local C = T.C
 local S = P.Setups
 
 local ROW_H = 56
+local SHOWN, MORE_H = 5, 46 -- rows before "More", and the height of its line
 local page, ctx
 
 local function when(t) return t and date("%d/%m %H:%M", t) or nil end
@@ -17,6 +18,18 @@ local function Meta(setup)
     parts[#parts + 1] = ("%d groups"):format(groups)
     if setup.used then parts[#parts + 1] = "used " .. when(setup.used) end
     return table.concat(parts, " · ")
+end
+
+-- The saved list as shown: Z to A by name, so setups named by date (2026-12-30) run newest first. A copy: the saved
+-- order itself stays as it is.
+local function Sorted()
+    local out, key = {}, {}
+    for i, s in ipairs(S.List()) do out[i], key[s] = s, P.Fold(s.name) end
+    table.sort(out, function(a, b)
+        if key[a] ~= key[b] then return key[a] > key[b] end
+        return a.name > b.name
+    end)
+    return out
 end
 
 -- A wrapped text block that lays out by its measured height.
@@ -78,14 +91,20 @@ local function Row(parent, i)
     row.rename.box:SetScript("OnEscapePressed", function() EndRename(row, false) end)
 
     local function setup() return row.setup end
-    row.apply = W.Button(row, "Apply", { style = "primary", height = 28, tip = "Sort the raid to match this setup.",
-        onClick = function()
-            local s = setup()
-            page.notice = nil
-            local ok, why = P.Sort.Start(s)
-            if not ok then page.notice = { "Can't sort: " .. why .. ".", C.bad } end
-            page:Refresh()
-        end })
+    row.apply = W.Button(row, "Apply", { style = "primary", height = 28,
+        tip = "Sort the raid to match this setup, and open it in the Builder (Options). Asks first when the Builder holds unsaved changes." })
+    W.Confirm(row.apply, "Apply", "Discard?", function()
+        local s = setup()
+        page.notice = nil
+        local ok, why = P.Sort.Start(s)
+        if ok and P.db.ui.applyOpens then
+            P.Draft.Load(S.Index(s))
+            return P.OpenWindow("builder")
+        end
+        -- refused: stay here with the reason, the draft untouched
+        if not ok then page.notice = { "Can't sort: " .. why .. ".", C.bad } end
+        page:Refresh()
+    end, function() return P.db.ui.applyOpens and P.Draft.Dirty() end)
     row.edit = W.Button(row, "Edit", { height = 28,
         tip = "Open it in the Builder. Asks first when the Builder holds unsaved changes." })
     W.Confirm(row.edit, "Edit", "Discard?", function()
@@ -93,7 +112,7 @@ local function Row(parent, i)
         P.OpenWindow("builder")
     end, function() return P.Draft.Dirty() end)
     row.dup = W.Button(row, "Duplicate", { style = "ghost", height = 28,
-        tip = "Makes a copy below this one, ready to rename. This one stays as it is.",
+        tip = "Makes a copy, ready to rename. This one stays as it is.",
         onClick = function()
             local copy = S.Duplicate(S.Index(row.setup))
             for _, other in ipairs(page.rows) do
@@ -122,6 +141,7 @@ local function Row(parent, i)
             if self.renaming then CloseRename(self) end
             self.delete:Disarm()
             self.edit:Disarm()
+            self.apply:Disarm()
         end
         self.setup = s
         self.name:SetText(s.name)
@@ -197,6 +217,11 @@ local function Build(f, c)
     f.empty:SetPoint("LEFT", 18, 0)
     f.empty:SetText("No setups yet. Paste one above, or save the current raid.")
     f.rows = {}
+    f.more = W.Button(f.saved, "More", { style = "ghost", height = 28, onClick = function()
+        f.showAll = not f.showAll
+        f:Refresh()
+    end })
+    f.more:SetPoint("BOTTOM", 0, (MORE_H - 28) / 2)
     f.notice = (P.setAside or 0) > 0 and { ("%d saved item%s couldn't be read and %s set aside (kept in PlacecardDB.damaged)."):format(
         P.setAside, P.setAside == 1 and "" or "s", P.setAside == 1 and "was" or "were"), C.warn } or nil
 
@@ -221,24 +246,29 @@ local function Build(f, c)
         self.impMsg:SetTextColor(T.RGBA(m and m[2] or C.quiet))
 
         -- saved rows
-        local list = S.List()
-        for i, s in ipairs(list) do
+        local list = Sorted()
+        local n = self.showAll and #list or math.min(#list, SHOWN)
+        self.shown = n
+        for i = 1, n do
             local row = self.rows[i]
             if not row then
                 row = Row(self.saved, i)
                 self.rows[i] = row
             end
-            row:Set(s)
+            row:Set(list[i])
             row:Show()
         end
-        for i = #list + 1, #self.rows do
+        for i = n + 1, #self.rows do
             CloseRename(self.rows[i])
             self.rows[i].delete:Disarm()
             self.rows[i].edit:Disarm()
+            self.rows[i].apply:Disarm()
             self.rows[i].setup = nil
             self.rows[i]:Hide()
         end
         self.empty:SetShown(#list == 0)
+        self.more:SetShown(#list > SHOWN)
+        self.more:SetText(self.showAll and "Show less" or ("More (%d)"):format(#list - n))
         self.saveRaid:SetActive(IsInRaid())
 
         -- last sort
@@ -303,14 +333,14 @@ local function Build(f, c)
         y = y - 26
         self.saved:ClearAllPoints()
         self.saved:SetPoint("TOPLEFT", self.body, "TOPLEFT", W.PAD_L, y)
-        local n = #S.List()
+        local n = self.shown
         for i = 1, n do
             local row = self.rows[i]
             row:ClearAllPoints()
             row:SetPoint("TOPLEFT", self.saved, "TOPLEFT", 0, -(i - 1) * ROW_H)
             row:SetWidth(self.cardW)
         end
-        local savedH = math.max(1, n) * ROW_H
+        local savedH = math.max(1, n) * ROW_H + (self.more:IsShown() and MORE_H or 0)
         self.saved:SetHeight(savedH)
         y = y - savedH - 30
 

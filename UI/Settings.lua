@@ -23,6 +23,8 @@ local SECTIONS = {
           desc = "Names in their class colour in the Builder, the roster and the pool." },
         { path = "pool.offline", title = "Offline guild members",
           desc = "List offline guild members in the Builder's Guild pool too." },
+        { path = "ui.applyOpens", title = "Open on Apply",
+          desc = "Apply on the Setups page also opens that setup in the Builder. Off: you stay on the Setups page." },
     } },
     { title = "Invites", rows = {
         { path = "invite.convert", title = "Convert to raid",

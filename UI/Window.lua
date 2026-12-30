@@ -137,11 +137,12 @@ end
 for _, what in ipairs({ "setups", "roster", "settings", "draft" }) do
     P.Listen(what, function() if O and O:IsShown() then O:Rebuild() end end)
 end
--- The sort reports every call: only the status and the Setups page care.
-P.Listen("sort", function()
+-- The sort reports every call: only the status and the Setups page care. The Builder redraws at the end (its Apply is
+-- off while a sort runs).
+P.Listen("sort", function(report)
     if not (O and O:IsShown()) then return end
     O:Status()
-    if O.page == "setups" then O:Rebuild() end
+    if O.page == "setups" or (report and O.page == "builder") then O:Rebuild() end
 end)
 P.On("GROUP_ROSTER_UPDATE", function()
     local s = P.Sort.Progress()
