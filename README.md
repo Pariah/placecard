@@ -12,7 +12,8 @@ seat** (their place in the group's list, top to bottom), one move at a time, eac
 - **Setups**: `N-` starts group N, up to five names per group in seat order. A first name alone works when only one
   raider has it; two raiders with that first name is flagged, never guessed. A class name (`Warrior`) is a seat for
   any raider the setup doesn't name. `#Title` starts another setup, so one paste can hold a whole night.
-- **Saved setups**: apply, edit, duplicate, export, rename, delete, or save the raid as it stands.
+- **Saved setups**: apply, edit, duplicate, export, rename, delete, or save the raid as it stands. Listed Z to A, so setups
+  named by date run newest first. Apply also opens the setup in the Builder (it can be turned off).
 - **Builder**: an 8x5 grid. Drag names in from the raid, your roster or your guild; drag seats around; then save or
   apply.
 - **Roster**: import `KEY-Name` pairs (`PROTWARR1-Midori One`), see who's here, invited or offline, and invite the rest.

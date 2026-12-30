@@ -616,6 +616,7 @@ local function Build(f, ctx)
 
     function f:Refresh()
         local d = D.Ensure()
+        if self.draft ~= d then self.draft, self.msg = d, nil end -- another setup: the last one's message is stale
         if not self.name.box:HasFocus() then self.name:SetText(d.name) end
         if d.src and not S.Index(d.src) then d.src = nil end
         local src = d.src

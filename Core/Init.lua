@@ -4,7 +4,7 @@
 --     roster = { title, t, order = { KEY, ... }, keys = { [KEY] = "First Surname" } }
 --     sort   = { seats = true, interval = 0.5, chat = true, resume = true }
 --     classes = { [name key] = class token }  (learned from raid, party and guild)
---     ui     = { classColors = true }, pool = { offline = false }, invite = { convert = true, skipOffline = true }
+--     ui     = { classColors = true, applyOpens = true }, pool = { offline = false }, invite = { convert = true, skipOffline = true }
 --     damaged = { ... }  (saved data that couldn't be read, as it was; only when there is some)
 local ADDON, P = ...
 P.name = ADDON
@@ -55,7 +55,7 @@ end
 --------------------------------------------------------------------------------
 P.defaults = {
     sort = { seats = true, interval = 0.5, chat = true, resume = true },
-    ui = { classColors = true },
+    ui = { classColors = true, applyOpens = true },
     pool = { offline = false },
     invite = { convert = true, skipOffline = true },
 }
